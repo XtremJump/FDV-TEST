@@ -164,7 +164,7 @@ def run(graph, out_node, dest: Path, ctx=None) -> dict:
                 raise UserError(f"ComfyUI, étape {d.get('node_type')} : {e[:500]}")
             elif m["type"] == "execution_success" or m["type"] == "executing" and d.get("node") is None and d.get("prompt_id") == pid:
                 break
-    h = httpx.get(f"{url()}/history/{pid}", timeout=30).json().get(pid, {})
+    h = _outcome(pid, check)
     outs = h.get("outputs", {}).get(out_node, {})
     files = [f for v in outs.values() if isinstance(v, list) for f in v if isinstance(f, dict) and "filename" in f]
     if not files:
@@ -184,9 +184,19 @@ def run(graph, out_node, dest: Path, ctx=None) -> dict:
 
 def _finished(pid):
     try:
-        return bool(httpx.get(f"{url()}/history/{pid}", timeout=5).json().get(pid))
+        return httpx.get(f"{url()}/history/{pid}", timeout=10).json().get(pid)
     except (httpx.HTTPError, ValueError):
-        return False
+        return None
+
+
+def _outcome(pid, check=None, wait=60) -> dict:
+    """ComfyUI annonce la fin avant d'écrire le résultat dans son historique : 0,3 à 0,4 s de retard mesuré avec --cache-none. On l'attend."""
+    end = time.time() + wait
+    while not (h := _finished(pid)) and time.time() < end:
+        if check:
+            check()
+        time.sleep(.1)
+    return h or {}
 
 
 def _explain(r):
