@@ -431,3 +431,27 @@ def test_deux_tetes_et_preference_stable(monkeypatch, maison):
     choix = iter([1, 2, 1, 1])          # d'abord cohérent dans les deux ordres, puis toujours la première place
     monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"notes": ["", ""], "best": next(choix)})
     assert controle.prefer([f, f], "x") == 0 and controle.prefer([f, f], "x") is None
+
+
+def test_cadrage_dit_une_seule_fois():
+    for text, shot, rest in (("Close-up on Thomas's face, eyes full of anger", "gros_plan", "Thomas's face, eyes full of anger"),
+                             ("Extreme close-up of a hand on a table", "tres_gros_plan", "A hand on a table"),
+                             ("A wide shot of a kitchen at night", "plan_large", "A kitchen at night"),
+                             ("A long wooden table in a kitchen", "aerien", "A long wooden table in a kitchen")):
+        s = script.new_scene(visual=text, shot="aerien")
+        script._framing(s)
+        assert (s["shot"], s["visual"]) == (shot, rest)
+
+
+def test_narrateur_se_tait_et_dialogues_relus(monkeypatch):
+    a = script.new_scene(visual="x", narration="La nuit tombe.")
+    b = script.new_scene(visual="y", narration="Il parle.", dialogue=[{"who": "a", "text": "Tu a tort...", "emotion": "colere"}])
+    script._hush([a, b])
+    assert (a["narration"], b["narration"]) == ("La nuit tombe.", "")
+    monkeypatch.setattr(script.llm, "ask_json", lambda *x, **k: {"texts": ["La nuit tombe.", "PERSONNAGE : Tu as tort..."]})
+
+    class C:
+        check = staticmethod(lambda: None)
+        progress = staticmethod(lambda *x: None)
+    script._polish({}, [a, b], C)
+    assert b["dialogue"][0]["text"] == "Tu as tort..." and b["narration"] == ""

@@ -227,21 +227,21 @@ Décors : {'; '.join(p['name'] + ' (' + p['look'] + ', ' + p['light'] + ')' for 
 Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’est le début'} »
 
 Écris {count} plans pour la partie « {ch['title']} » ({ch['summary']}){f', volet {b + 1} sur {batches}' if batches > 1 else ''}.
-Total de narration : environ {words} mots, soit {max(4, words // count)} mots par plan{', sauf si le genre demande peu de paroles' if brief['type'] in ('musical', 'film') else ''}.
+{'Total des paroles, dialogues et narration réunis' if talk else 'Total de narration'} : environ {words} mots, soit {max(4, words // count)} mots par plan{', sauf si le genre demande peu de paroles' if brief['type'] in ('musical', 'film') else ''}.
 « motion » : ce qui bouge dans l'image, en anglais, un seul mouvement simple. « light » : la lumière, en anglais.
 « place » : le nom exact d'un des décors ci-dessus, ou vide. « characters » : les noms exacts des personnages visibles.
 « sounds » : les bruits des actions visibles, en anglais, concrets et isolés (« heavy footsteps on wet mud »), avec leur moment dans le plan. Liste vide si rien ne fait de bruit. Jamais de musique ni de voix.
 « nature » : « fait » si la narration affirme quelque chose d'attesté par une source (donne alors son identifiant dans sources), « reconstitution » si la scène est imaginée d'après l'époque, « fiction » sinon.
 « emotion » : le ton du narrateur, pas ce que ressentent les personnages. Dans un documentaire ou un reportage : le plus souvent « neutre », parfois « grave », « mysterieux » ou « emerveille ». Garde le même ton sur plusieurs plans.
 « ambience » : le fond sonore réel du lieu montré ({', '.join(f'{k} = {v}' for k, v in AMBIENCES.items())}). « aucune » si rien ne convient.
-{TALK if talk else ''}« visual » : précise le nombre exact de sujets (« one single adult », « a group of five ») et où chacun se trouve. Une seule action, simple et possible. Une seule scène continue, jamais d'écran partagé ni de montage de plusieurs images.
+{TALK if talk else ''}« visual » : précise le nombre exact de sujets (« one single adult », « a group of five ») et où chacun se trouve. Une seule action, simple et possible. Le cadrage se dit seulement dans « shot », pas ici. Une seule scène continue, jamais d'écran partagé ni de montage de plusieurs images.
 « transition » mène au plan suivant : le plus souvent « coupe », « fondu » entre deux idées, « noir » en fin de partie. Varie les cadrages et les mouvements."""
             res = llm.ask_json(system, ask, _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
-            got = sum(len(s["narration"].split()) for s in res)
+            got = _spoken(res)
             if got < words * .65 and brief["type"] not in ("musical", "film"):
-                again = llm.ask_json(system, ask + f"\n\nTa version précédente était trop courte ({got} mots). Développe la narration jusqu'à {words} mots.",
+                again = llm.ask_json(system, ask + f"\n\nTa version précédente était trop courte ({got} mots). Développe {'les dialogues' if talk else 'la narration'} jusqu'à {words} mots.",
                                      _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
-                if sum(len(s["narration"].split()) for s in again) > got:
+                if _spoken(again) > got:
                     res = again
             for s in res:
                 srcs = [x.strip("[] ") for x in s["sources"] if x.strip("[] ") in ids]
@@ -254,12 +254,18 @@ Total de narration : environ {words} mots, soit {max(4, words // count)} mots pa
                                seed=len(scenes) + 1)
                 scenes.append(sc)
                 told += " " + sc["narration"]
+    for sc in scenes:
+        _framing(sc)
+    if not factual:
+        _hush(scenes)
     _polish(brief, scenes, ctx)
     if factual:
         _review(system, brief, scenes, src, ctx)
         for sc in scenes:
             sc["checks"] = unsupported_numbers(sc["narration"], sources)
     _cover(system, intent, scenes, ctx)
+    for sc in scenes:
+        _framing(sc)
     scenes = _one_speaker(scenes)
     cinema.direct(scenes, places)
     return script, scenes
@@ -274,6 +280,31 @@ def _given(brief) -> str:
 def _merge(kept, new):
     have = {x["name"].lower() for x in kept}
     return list(kept) + [x for x in new if x["name"].lower() not in have]
+
+
+def _spoken(shots) -> int:
+    return sum(len(s["narration"].split()) + sum(len(l["text"].split()) for l in s.get("dialogue") or []) for s in shots)
+
+
+_FRAMES = [(r"extreme close[- ]?up|macro", "tres_gros_plan"), (r"close[- ]?up", "gros_plan"), (r"over[- ]the[- ]shoulder", "epaule"), (r"aerial|drone|bird'?s[- ]eye", "aerien"),
+           (r"high[- ]angle", "plongee"), (r"low[- ]angle", "contre_plongee"), (r"(?:medium|mid)(?: (?=shot|view))", "plan_moyen"), (r"(?:wide|establishing|long)(?: (?=shot|view))", "plan_large")]
+
+
+def _framing(s):
+    """Le modèle écrit parfois « Close-up on… » dans l'image et choisit un autre cadrage à côté. L'image fait foi, et le cadrage n'est dit qu'une fois."""
+    for pat, shot in _FRAMES:
+        m = re.match(rf"\s*(?:an? )?(?:{pat})\s*(?:shot|view)?\s*(?:(?:on|of|showing)\b|[:,.])\s*", s["visual"], re.I)
+        if m and len(s["visual"]) - m.end() > 15:
+            rest = s["visual"][m.end():]
+            s["shot"], s["visual"] = shot, rest[0].upper() + rest[1:]
+            return
+
+
+def _hush(scenes):
+    """Fiction : quand un personnage parle, le narrateur se tait. Sinon les voix se marchent dessus et les lèvres ne peuvent pas suivre."""
+    for s in scenes:
+        if s["dialogue"]:
+            s["narration"] = ""
 
 
 def _one_speaker(scenes):
@@ -300,7 +331,8 @@ def _one_speaker(scenes):
 
 
 TALK = """« dialogue » : ce que disent les personnages à l'image, phrases courtes et parlées, avec hésitations ou silences (« ... ») quand la situation le veut. Un seul personnage parle à la fois.
-Une phrase coupée par l'autre finit par « — ». Le personnage qui parle est dans « characters », visible de face ou de trois quarts. Un plan dialogué n'a pas de narration, ou très peu.
+Une phrase coupée par l'autre finit par « — ». Le personnage qui parle est dans « characters », visible de face ou de trois quarts. Un plan dialogué a une narration vide : l'image et les voix suffisent.
+Si la demande montre des gens qui se parlent, au moins deux plans sur trois sont dialogués, chacun répond à l'autre, et la narration ne commente pas ce qu'on voit déjà.
 """
 _CAST = {"homme": ["homme-documentaire", "homme-dynamique", "homme-grave"], "femme": ["femme", "femme-documentaire", "journaliste"], "homme âgé": ["homme-conteur", "homme-grave"],
          "femme âgée": ["femme-conteuse", "femme-grave"], "jeune homme": ["homme-jeune", "homme-dynamique"], "jeune femme": ["femme-jeune", "tiktok"]}
@@ -336,20 +368,22 @@ Ignore ce qui concerne la durée, la voix, la musique, les sons ou le style. Lis
 
 
 def _polish(brief, scenes, ctx):
-    """Relecture de la langue seule, à voix haute : genres, accords, tournures. Un plan dont les nombres changent garde son texte."""
-    for i in range(0, len(scenes), 12):
-        part = scenes[i:i + 12]
+    """Relecture de la langue seule, à voix haute : genres, accords, tournures. Un texte dont les nombres changent reste tel quel."""
+    rows = [(x, k, who) for s in scenes for x, k, who in [(s, "narration", "NARRATEUR")] + [(l, "text", "PERSONNAGE") for l in s["dialogue"]] if x[k]]
+    for i in range(0, len(rows), 12):
+        part = rows[i:i + 12]
         ctx.progress(.8, "Relecture du français")
         r = llm.ask_json("Tu es correcteur et directeur de narration. Ta langue maternelle est le français. Tu relis des textes destinés à être lus à voix haute.",
-                         "Voici la narration d'une vidéo, plan par plan :\n" + "\n".join(f"{k}. {s['narration']}" for k, s in enumerate(part)) + f"""
+                         "Voici les paroles d'une vidéo, dans l'ordre :\n" + "\n".join(f"{n}. {who} : {x[k]}" for n, (x, k, who) in enumerate(part)) + f"""
 
-Rends les {len(part)} textes dans le même ordre. Corrige les genres, les accords et la syntaxe. Reformule ce qui sonne traduit, scolaire ou difficile à dire.
-Le récit doit s'enchaîner d'un plan à l'autre. Garde le sens, les faits, les nombres et à peu près la longueur. Un texte déjà bon reste identique ; un texte vide reste vide.""",
+Rends les {len(part)} textes dans le même ordre, sans le nom de celui qui parle. Corrige les genres, les accords et la syntaxe. Reformule ce qui sonne traduit, scolaire ou difficile à dire.
+Un personnage garde son langage parlé, ses hésitations (« ... ») et ses phrases coupées (« — »).
+Le récit doit s'enchaîner. Garde le sens, les faits, les nombres et à peu près la longueur. Un texte déjà bon reste identique.""",
                          _obj(texts=_arr(S, len(part), len(part))), temperature=.3, check=ctx.check)
-        for s, new in zip(part, r["texts"]):
-            old, new = s["narration"], new.strip()
-            if old and new and re.findall(r"\d+", old) == re.findall(r"\d+", new) and .6 < len(new) / len(old) < 1.6:
-                s["narration"] = new
+        for (x, k, _), new in zip(part, r["texts"]):
+            old, new = x[k], re.sub(r"^(?:NARRATEUR|PERSONNAGE)\s*:\s*", "", new.strip())
+            if new and re.findall(r"\d+", old) == re.findall(r"\d+", new) and .6 < len(new) / len(old) < 1.6:
+                x[k] = new
 
 
 def _review(system, brief, scenes, src, ctx):
