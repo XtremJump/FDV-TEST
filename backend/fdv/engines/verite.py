@@ -1,0 +1,243 @@
+"""Mode « Histoire vraie » : on cherche d'abord, on n'écrit que ce que les sources disent, et chaque phrase doit montrer sa preuve.
+Le modèle propose une citation ; le logiciel vérifie lui-même qu'elle existe dans la source, puis un second jugement, sans contexte, dit si elle suffit."""
+import re
+from datetime import date
+
+from ..jobs import UserError
+from . import enquete, llm
+from .demande import plain
+from .voice.textfr import sentences
+
+NEVER_TRUE = {"film", "court-metrage", "histoire", "publicite", "commercial", "musical", "gaming"}
+MONTHS = "janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split()
+RULES = """Tout ce qui est dit doit être vrai et se trouver dans les sources. Si une information manque, ne la dis pas : n'invente rien pour combler un vide, ni cause, ni sentiment, ni détail, ni transition trompeuse.
+Ne prête aucune parole ni pensée à une personne réelle. Une hypothèse est dite comme une hypothèse, un désaccord entre sources est dit comme un désaccord, et une date remplace « hier » ou « récemment ».
+Dans les images, montre des lieux, des objets et des gestes. Une personne réelle et récente n'est jamais nommée ni montrée de face : silhouette, dos ou mains seulement. """
+
+
+def today() -> str:
+    d = date.today()
+    return f"{d.day} {MONTHS[d.month - 1]} {d.year}"
+
+
+def factual(brief) -> bool:
+    from .script import TYPES
+    t = brief.get("truth")
+    return t == "vrai" or t != "invente" and TYPES.get(brief["type"], ("", False))[1]
+
+
+def fit(brief) -> dict:
+    """Le mode choisi passe avant le type : pas de fiction déguisée en actualité, ni de conte présenté comme vrai."""
+    from .script import TYPES
+    b, t = dict(brief), brief.get("truth")
+    if t == "vrai" and b["type"] in NEVER_TRUE:
+        b["type"] = "documentaire-histoire"
+    if t == "invente" and TYPES.get(b["type"], ("", False))[1]:
+        b["type"] = "histoire"
+    return b
+
+
+def plan(brief, ctx) -> dict:
+    from .script import S, _arr, _enum, _obj
+    r = llm.ask_json(f"Tu es documentaliste. Nous sommes le {today()}. Tu prépares une recherche de sources fiables, sans répondre toi-même au sujet.", f"""Demande : « {brief['prompt']} »
+
+« fr » : 2 à 4 titres d'articles d'encyclopédie probables, en français, du plus précis au plus large. Des noms propres et des noms d'événements, pas des phrases.
+« en » : 1 ou 2 recherches en anglais de 2 à 4 mots.
+« mots » : 3 à 8 mots isolés qui figurent forcément dans un article sur ce sujet.
+« domaine » : « science » si le sujet relève des sciences ou de la médecine, sinon « histoire », « actualite » ou « autre ».
+« recent » : vrai seulement si le sujet s'est passé ces trois derniers mois, ou si la demande veut les dernières nouvelles.""",
+                     _obj(fr=_arr(S, 1, 4), en=_arr(S, 1, 2), mots=_arr(S, 1, 8), domaine=_enum(["science", "histoire", "actualite", "autre"]), recent={"type": "boolean"}), temperature=.2, check=ctx.check)
+    r = {**r, **{k: [x.strip() for x in r[k] if x.strip()] for k in ("fr", "en", "mots")}}
+    r["recent"] = r["recent"] or r["domaine"] == "actualite" or brief["type"] == "actualite"
+    if brief["type"] == "documentaire-science":
+        r["domaine"] = "science"
+    return r
+
+
+def links(brief) -> list[str]:
+    return list(dict.fromkeys(u.rstrip(").,;") for u in re.findall(r"https?://[^\s<>\"]+", (brief.get("links") or "") + " " + brief["prompt"])))[:6]
+
+
+def investigate(brief, ctx) -> tuple[list[dict], list[str]]:
+    """Sources retenues, numérotées. Refuse d'écrire si rien de fiable n'a été trouvé."""
+    ctx.progress(.02, "Recherche : quoi chercher et où")
+    p = plan(brief, ctx)
+    ctx.progress(.04, "Recherche : lecture des sources")
+    got, notes = enquete.collect(p, links(brief), ctx.check)
+    if not got:
+        raise UserError("Aucune source fiable trouvée, donc rien n'a été écrit. " + " ".join(notes) + " Précise le sujet, ou colle un ou deux liens d'articles.")
+    ctx.progress(.07, "Recherche : tri des sources")
+    keep = select(brief, got, ctx)
+    if not keep:
+        raise UserError("Les pages trouvées ne parlent pas de ton sujet, donc rien n'a été écrit. Précise le sujet, ou colle un ou deux liens d'articles.")
+    if len({s["site"] for s in keep}) == 1 and keep[0]["kind"] != "encyclopedie":
+        notes.append("Une seule source a été trouvée : recoupe les faits avant de publier.")
+    for k, s in enumerate(keep):
+        s["id"] = f"S{k + 1}"
+    return keep, notes
+
+
+def select(brief, got, ctx, most=6) -> list[dict]:
+    from .script import I, _arr, _obj
+    if len(got) < 2:
+        return got
+    r = llm.ask_json("Tu tries des sources. Tu gardes seulement celles qui parlent vraiment du sujet demandé.",
+                     f"Sujet : « {brief['prompt']} »\n\n" + "\n".join(f"{k}. {s['title']} ({s['site']}{', ' + s['date'] if s['date'] else ''}) : {s['text'][:260]}" for k, s in enumerate(got))
+                     + f"\n\nDonne les numéros des sources utiles, de la plus utile à la moins utile, {most} au plus. Écarte les homonymes et les sujets voisins.", _obj(keep=_arr(I, hi=most)), temperature=0, check=ctx.check)
+    ids = list(dict.fromkeys(k for k in r["keep"] if 0 <= k < len(got)))
+    ids = [k for k, s in enumerate(got) if s["kind"] == "lien" and k not in ids] + ids     # un lien donné par l'utilisateur est toujours gardé
+    return [got[k] for k in ids[:most]]
+
+
+def text(sources) -> str:
+    return "\n\n".join(f"[{s['id']}] {s['title']} ({', '.join(x for x in (s.get('site'), s.get('date')) if x)})\n{s['text']}" for s in sources)
+
+
+# --- preuves ---
+def _flat(t):
+    return re.sub(r"[^a-z0-9]+", " ", plain(t)).strip()
+
+
+def quoted(quote, source) -> bool:
+    """La citation est-elle vraiment dans la source ? Une coupure ou un mot changé sont tolérés, pas une invention."""
+    q, s = _flat(quote).split(), f" {_flat(source)} "
+    if len(q) < 4:
+        return False
+    if f" {' '.join(q)} " in s:
+        return True
+    grams = [" ".join(q[i:i + 4]) for i in range(len(q) - 3)]
+    return len(grams) > 3 and sum(f" {g} " in s for g in grams) / len(grams) >= .8
+
+
+def claims(sentence) -> bool:
+    """Un nombre ou un nom propre : la phrase affirme forcément quelque chose."""
+    return bool(re.search(r"\d", sentence) or re.search(r"(?<=[a-zéèàç,;:'’] )(?:l['’]|d['’])?[A-ZÉÈÀ][\w’'-]+|(?<=['’])[A-ZÉÈÀ]\w+", sentence))
+
+
+def _alone(proof, sources) -> bool:
+    """Actualité : le fait est-il aussi rapporté par une autre rédaction ?"""
+    by = {s["id"]: s for s in sources}
+    press = [p for p in proof if by[p["source"]]["kind"] in ("presse", "lien")]
+    if not press or len(press) < len(proof):
+        return False
+    sites = {by[p["source"]]["site"] for p in press}
+    if len(sites) > 1:
+        return False
+    marks = set(re.findall(r"\d+", press[0]["quote"])) | {_flat(w) for w in re.findall(r"\b[A-ZÉÈ][\w-]{3,}", press[0]["quote"])}
+    others = [f" {_flat(s['text'])} " for s in sources if s["site"] not in sites]
+    return not any(marks and sum(f" {m} " in o for m in marks) / len(marks) >= .6 for o in others)
+
+
+def _judge(pairs, ctx) -> list[dict]:
+    """Second avis, sans contexte : la citation seule permet-elle d'affirmer la phrase entière ?"""
+    from .script import S, _arr, _enum, _obj
+    r = llm.ask_json("Tu es vérificateur de faits, strict et littéral. Tu juges uniquement d'après la citation fournie, jamais d'après tes connaissances.",
+                     "\n\n".join(f"{k}. PHRASE : {t}\nCITATION : {' / '.join(p['quote'] for p in proof)}" for k, (t, proof) in enumerate(pairs)) + f"""
+
+Pour chacune des {len(pairs)} phrases, dans l'ordre : « oui » si la citation établit tout ce que la phrase affirme (une reformulation ou une traduction fidèle convient, un arrondi annoncé aussi), « non » si un élément n'y est pas.
+« manque » : l'élément absent de la citation, vide si « oui ».""", _obj(avis=_arr(_obj(ok=_enum(["oui", "non"]), manque=S), len(pairs), len(pairs))), temperature=0, check=ctx.check)
+    return r["avis"]
+
+
+def _ask(rows, src, ctx):
+    from .script import I, S, _arr, _enum, _obj
+    return llm.ask_json("Tu es vérificateur de faits. Tu ne te sers que des sources fournies, jamais de tes connaissances.", f"""Sources :
+{src}
+
+Phrases à vérifier :
+{chr(10).join(f'{k}. {t}' for k, t in enumerate(rows))}
+
+Pour chaque phrase :
+« statut » : « prouve » si les sources disent tout ce qu'elle affirme ; « sans_fait » si elle n'affirme rien de vérifiable (question, transition, pure image) ; « non_prouve » sinon.
+« preuves » : si « prouve », une ou deux citations recopiées mot pour mot depuis la source, dans la langue d'origine, avec l'identifiant de la source.
+« correction » : si « non_prouve », la phrase réécrite en français pour ne garder que ce que les sources disent, naturelle à l'oral, de longueur proche ; vide si rien n'est récupérable.""",
+                        _obj(verdicts=_arr(_obj(index=I, statut=_enum(["prouve", "sans_fait", "non_prouve"]), preuves=_arr(_obj(source=S, quote=S), hi=2), correction=S), len(rows), len(rows))), temperature=.1, check=ctx.check)["verdicts"]
+
+
+def verify(rows, sources, ctx) -> list[dict]:
+    """Un verdict par phrase : {ok, proofs, fix, why}."""
+    from .script import unsupported_numbers
+    by, src, out = {s["id"]: s for s in sources}, text(sources), [{"ok": False, "proofs": [], "fix": "", "why": "Aucune preuve trouvée."} for _ in rows]
+    for v in _ask(rows, src, ctx):
+        k = v["index"]
+        if not 0 <= k < len(rows):
+            continue
+        o = out[k]
+        o["fix"] = v["correction"].strip()
+        if v["statut"] == "sans_fait" and not claims(rows[k]):
+            o.update(ok=True, why="")
+            continue
+        proof = [{"source": p["source"].strip("[] "), "quote": p["quote"].strip(" «»\"")} for p in v["preuves"]]
+        proof = [p for p in proof if p["source"] in by and quoted(p["quote"], by[p["source"]]["text"])]
+        if v["statut"] == "prouve" and proof and not unsupported_numbers(rows[k], [by[p["source"]] for p in proof]):
+            o["proofs"] = proof
+    todo = [k for k, o in enumerate(out) if o["proofs"]]
+    if todo:
+        for k, a in zip(todo, _judge([(rows[k], out[k]["proofs"]) for k in todo], ctx)):
+            out[k]["ok"] = a["ok"] == "oui"
+            out[k]["why"] = "" if out[k]["ok"] else f"Non établi par la source : {a['manque']}"
+    return out
+
+
+def prove(scenes, sources, ctx, rounds=3) -> tuple[list, list[str]]:
+    """Vérifie, corrige puis retire. Rend les plans dont chaque phrase est prouvée ou n'affirme rien, et les remarques."""
+    before = sum(len(s["narration"].split()) for s in scenes)
+    done, cut = {}, []
+    for tour in range(rounds):
+        rows = list(dict.fromkeys(t for s in scenes for t in sentences(s["narration"]) if t not in done))
+        if not rows:
+            break
+        change = {}
+        for i in range(0, len(rows), 8):
+            ctx.progress(.84 + .12 * (tour + i / len(rows)) / rounds, f"Preuves : phrase {i + 1} sur {len(rows)}" + (", après correction" if tour else ""))
+            for t, v in zip(rows[i:i + 8], verify(rows[i:i + 8], sources, ctx)):
+                if v["ok"]:
+                    done[t] = v["proofs"]
+                elif tour < rounds - 1 and v["fix"] and v["fix"] != t:
+                    change[t] = v["fix"]
+                else:
+                    change[t] = ""
+                    cut.append(t)
+        for s in scenes:
+            parts = sentences(s["narration"])
+            new = " ".join(x for x in (change.get(t, t) for t in parts) if x)
+            if new != " ".join(parts):
+                s["corrected"] = "Narration ramenée à ce que disent les sources."
+                s["narration"] = new
+    kept = []
+    for s in scenes:
+        if not s["narration"].strip():
+            continue
+        s["proofs"] = [{"text": t, **p} for t in sentences(s["narration"]) for p in done.get(t, [])]
+        s["cleared"] = [t for t in sentences(s["narration"]) if t in done]
+        s["sources"] = list(dict.fromkeys(p["source"] for p in s["proofs"]))
+        s["nature"] = "source" if s["proofs"] else "reconstitution"
+        s["checks"] = [f"Rapporté par une seule rédaction : « {t} »" for t in sentences(s["narration"]) if done.get(t) and _alone(done[t], sources)]
+        kept.append(s)
+    after = sum(len(s["narration"].split()) for s in kept)
+    if not any(s["proofs"] for s in kept):
+        raise UserError("Les sources trouvées ne permettent de prouver aucune phrase, donc rien n'a été gardé. Précise le sujet, ou colle un ou deux liens d'articles.")
+    notes = [f"Phrase retirée, faute de preuve : « {t} »" for t in cut]
+    if after < before * .7:
+        notes.insert(0, "La vidéo est plus courte que demandé : les sources ne permettent pas d'en dire plus sans inventer. Ajoute des liens pour l'allonger.")
+    return kept, notes
+
+
+def prove_title(script, sources, brief, ctx):
+    """Le titre s'affiche à l'écran : il ne doit rien affirmer de faux."""
+    v = verify([script["title"]], sources, ctx)[0]
+    if not v["ok"] and (re.search(r"\d", script["title"]) or v["why"].startswith("Non établi")):
+        script["title"] = v["fix"].rstrip(".") if 0 < len(v["fix"].split()) <= 9 else sources[0]["title"]
+
+
+def recheck(doc, narration, ctx) -> dict:
+    """Plan réécrit par une consigne : même exigence. Les textes des sources sont gardés avec le projet pour cela."""
+    kept, _ = prove([{"narration": narration}], doc["sources"], ctx)
+    return {k: v for k, v in kept[0].items() if k != "corrected"}
+
+
+def pending(scene) -> list[str]:
+    """Phrases changées depuis la dernière vérification."""
+    known = {p["text"] for p in scene.get("proofs", [])} | set(scene.get("cleared", []))
+    noted = " ".join(scene.get("checks", []))
+    return [t for t in sentences(scene["narration"]) if t not in known and t not in noted]

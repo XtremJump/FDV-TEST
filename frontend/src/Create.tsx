@@ -29,6 +29,10 @@ export default function Create({ preset }: { preset?: string }) {
   const b: Brief = { ...base, ...read, ...(read.format && !mine.includes('subtitles') && !read.subtitles && base.subtitles !== 'aucun' ? { subtitles: read.format === '9:16' || read.format === '4:5' ? 'mobile' : 'classique' } : {}) }
   const up = (x: Partial<Brief>) => { set({ ...base, ...x }); setMine([...new Set([...mine, ...Object.keys(x).filter(k => k !== 'prompt')])]) }
   const own = b.mode === 'texte'
+  // Le mode choisi passe avant le type : une actualité ne s'invente pas, un conte n'est pas présenté comme vrai.
+  const truth = b.truth || (options.types.find(x => x.id === b.type)?.factual ? 'vrai' : 'invente')
+  const fits = options.types.filter(x => own || (truth === 'vrai' ? !x.never_true : !x.factual))
+  const type = fits.some(x => x.id === b.type) ? b.type : truth === 'vrai' ? 'documentaire-histoire' : 'histoire'
   const label = (list: { id: string; name: string }[], id?: string) => list.find(x => x.id === id)?.name.toLowerCase()
   const heard = [read.duration && long(read.duration), label(options.types, read.type), label(voices, read.voice) && `voix : ${label(voices, read.voice)}`, label(options.styles, read.style), read.format && `format ${read.format}`, read.music === 'aucune' && 'sans musique', read.subtitles === 'aucun' && 'sans sous-titres'].filter(Boolean)
   const missing = [...new Set([!own && ready && !ready.scenario.ok && ready.scenario.why, ready && !ready.images.ok && ready.images.why, b.quality !== 'rapide' && ready && !ready.video.ok && ready.video.why].filter(Boolean))] as string[]
@@ -39,7 +43,7 @@ export default function Create({ preset }: { preset?: string }) {
   async function start() {
     setBusy(true)
     try {
-      const p = await api<Project>('/api/projects', 'POST', { ...b, library: use })
+      const p = await api<Project>('/api/projects', 'POST', { ...b, type, truth: own ? '' : truth, library: use })
       await api(`/api/projects/${p.id}/run/generate`, 'POST', { stop_after_script: stop, export: false })
       go(`projet/${p.id}`)
     } catch (e) { say((e as Error).message, true); setBusy(false) }
@@ -51,17 +55,21 @@ export default function Create({ preset }: { preset?: string }) {
         <button role="tab" aria-selected={!own} onClick={() => up({ mode: 'ia' })}>Décrire une idée</button>
         <button role="tab" aria-selected={own} onClick={() => up({ mode: 'texte' })}>J'ai déjà mon texte</button>
       </div>
+      {!own && <div className="truths" role="radiogroup" aria-label="Vrai ou inventé">
+        {([['vrai', 'Histoire vraie', "Il cherche d'abord des sources, puis chaque phrase est prouvée. Histoire, actualité, science ou autre."],
+          ['invente', 'Histoire inventée', "Il imagine tout, puis relit pour que rien ne se contredise, du début à la fin."]] as const).map(([k, n, note]) =>
+          <button key={k} role="radio" aria-checked={truth === k} onClick={() => up({ truth: k })}><b>{n}</b><small>{note}</small></button>)}</div>}
       {own
         ? <textarea className="big" autoFocus value={b.source_text} onChange={e => up({ source_text: e.target.value })} placeholder={'Colle ta narration ici.\n\nUn titre court sur la première ligne, puis un paragraphe par idée. Le texte est lu tel quel.'} />
-        : <textarea className="big" autoFocus value={b.prompt} onChange={e => up({ prompt: e.target.value })} placeholder="Exemple : un documentaire sur la disparition des dinosaures, avec des scènes immersives, une narration masculine et une musique de cinéma." />}
+        : <textarea className="big" autoFocus value={b.prompt} onChange={e => up({ prompt: e.target.value })} placeholder={truth === 'vrai' ? "Exemple : la vraie histoire du naufrage du Titanic, avec des scènes immersives et une musique de cinéma." : "Exemple : une gardienne de phare découvre que la lumière répond à ses questions. Fin inattendue."} />}
       {!own && heard.length > 0 && <p className="heard"><b>Compris dans ta demande :</b> {heard.join(', ')}.</p>}
+      {!own && truth === 'vrai' && <Field label="Tes liens (facultatif)" hint="Colle des adresses d'articles à utiliser en priorité, une par ligne. Sans lien, il cherche dans Wikipédia, la presse en accès libre et les articles scientifiques."><textarea rows={2} value={b.links} placeholder="https://" onChange={e => up({ links: e.target.value })} /></Field>}
       <div className="cols">
         <section>
           <h2>Contenu</h2>
-          <Field label="Type de vidéo"><Select value={b.type} options={options.types} onChange={v => up({ type: v })} /></Field>
+          <Field label="Type de vidéo"><Select value={type} options={fits} onChange={v => up({ type: v })} /></Field>
           {!own && <Field label="Durée"><select value={b.duration} onChange={e => up({ duration: +e.target.value })}>{[...new Set([...DURATIONS, b.duration])].sort((x, y) => x - y).map(d => <option key={d} value={d}>{long(d)}</option>)}</select></Field>}
           <Field label="Style visuel"><Select value={b.style} options={options.styles} onChange={v => up({ style: v })} /></Field>
-          {!own && <Check label="Vérifier les faits sur Wikipédia" hint="Pour les documentaires et vidéos éducatives" value={b.research} onChange={v => up({ research: v })} />}
         </section>
         <section>
           <h2>Voix et son</h2>

@@ -1,0 +1,156 @@
+import http.server
+import threading
+
+import pytest
+
+from fdv import db, jobs, pipeline
+from fdv.engines import demande, enquete, fiction, llm, script, verite
+from fdv.jobs import UserError
+
+SRC = [{"id": "S1", "title": "Titanic", "url": "https://a", "site": "Wikipédia", "date": "", "kind": "encyclopedie",
+        "text": "Le Titanic heurte un iceberg le 14 avril 1912 à 23 h 40. Entre 1 490 et 1 520 personnes périssent."}]
+
+
+class Ctx:
+    check = staticmethod(lambda: None)
+    progress = staticmethod(lambda *a: None)
+
+
+def verdict(k, statut, quote="", fix="", source="S1"):
+    return {"index": k, "statut": statut, "preuves": [{"source": source, "quote": quote}] if quote else [], "correction": fix}
+
+
+def test_citation_inventee_refusee():
+    assert verite.quoted("heurte un iceberg le 14 avril 1912", SRC[0]["text"])
+    assert verite.quoted("« Entre 1 490 et 1 520 personnes périssent »", SRC[0]["text"])
+    assert not verite.quoted("le capitaine Smith a pleuré sur la passerelle", SRC[0]["text"])
+    assert not verite.quoted("un iceberg", SRC[0]["text"])
+
+
+def test_phrase_non_prouvee_corrigee_puis_retiree(monkeypatch):
+    seen = []
+
+    def ask(system, user, schema, **_):
+        if "avis" in schema["properties"]:
+            n = schema["properties"]["avis"]["minItems"]
+            return {"avis": [{"ok": "oui", "manque": ""}] * n}
+        rows = [x.split(". ", 1)[1] for x in user.split("Phrases à vérifier :\n")[1].split("\n\nPour chaque")[0].split("\n")]
+        seen.append(rows)
+        out = []
+        for k, t in enumerate(rows):
+            if t == "Le Titanic heurte un iceberg le 14 avril 1912.":
+                out.append(verdict(k, "prouve", "Le Titanic heurte un iceberg le 14 avril 1912"))
+            elif t.startswith("Le capitaine"):
+                out.append(verdict(k, "prouve", "Le capitaine Smith hurle de peur sur la passerelle"))       # citation inventée
+            elif t.startswith("Deux mille"):
+                out.append(verdict(k, "non_prouve", fix="Près de 1 500 personnes périssent."))
+            elif t.startswith("Près de"):
+                out.append(verdict(k, "prouve", "Entre 1 490 et 1 520 personnes périssent"))      # 1 500 n'est pas dans la source
+            elif t.startswith("Et Napoléon"):
+                out.append(verdict(k, "sans_fait"))       # un nom propre affirme toujours quelque chose
+            else:
+                out.append(verdict(k, "sans_fait"))
+        return {"verdicts": out}
+    monkeypatch.setattr(llm, "ask_json", ask)
+    scenes = [script.new_scene(narration="La nuit est calme. Le Titanic heurte un iceberg le 14 avril 1912."), script.new_scene(narration="Le capitaine Smith hurle."),
+              script.new_scene(narration="Deux mille personnes périssent. Et Napoléon regarde.")]
+    kept, notes = verite.prove(scenes, SRC, Ctx)
+    assert [s["narration"] for s in kept] == ["La nuit est calme. Le Titanic heurte un iceberg le 14 avril 1912."]
+    assert kept[0]["proofs"] == [{"text": "Le Titanic heurte un iceberg le 14 avril 1912.", "source": "S1", "quote": "Le Titanic heurte un iceberg le 14 avril 1912"}]
+    assert "plus courte" in notes[0] and any("Napoléon" in n for n in notes)
+    assert len(seen) == 2 and "La nuit est calme." not in seen[1]        # une phrase validée n'est pas redemandée
+    kept[0]["narration"] += " Il coule en une heure."
+    assert verite.pending(kept[0]) == ["Il coule en une heure."]
+
+
+def test_second_avis_negatif(monkeypatch):
+    monkeypatch.setattr(llm, "ask_json", lambda s, u, schema, **_: {"avis": [{"ok": "non", "manque": "la cause"}]} if "avis" in schema["properties"]
+                        else {"verdicts": [verdict(0, "prouve", "Le Titanic heurte un iceberg le 14 avril 1912")]})
+    v = verite.verify(["Le Titanic heurte un iceberg par imprudence."], SRC, Ctx)[0]
+    assert not v["ok"] and "la cause" in v["why"]
+    with pytest.raises(UserError, match="aucune phrase"):
+        verite.prove([script.new_scene(narration="Le Titanic heurte un iceberg par imprudence.")], SRC, Ctx)
+
+
+def test_actualite_une_seule_redaction():
+    a = {"id": "S1", "site": "A", "kind": "presse", "text": "Un échange de 1400 prisonniers est annoncé à Kiev."}
+    b = {"id": "S2", "site": "B", "kind": "presse", "text": "Un échange de 700 prisonniers est annoncé."}
+    p = [{"source": "S1", "quote": "échange de 1400 prisonniers est annoncé à Kiev"}]
+    assert verite._alone(p, [a, b])
+    assert not verite._alone(p, [a, {**b, "text": "Kiev confirme : 1400 prisonniers rentrent."}])
+
+
+def test_sans_source_rien_n_est_ecrit(maison, monkeypatch):
+    monkeypatch.setattr(verite, "plan", lambda *_: {"fr": ["x"], "en": [], "mots": [], "domaine": "autre", "recent": False})
+    monkeypatch.setattr(enquete, "collect", lambda *_: ([], ["Wikipédia ne répond pas."]))
+    pid = db.create_project("t", pipeline.new_doc({"prompt": "Une histoire vraie", "truth": "vrai"}))["id"]
+    j = jobs.submit("script", pid)
+    jobs.execute(j)
+    j = jobs.get(j["id"])
+    assert j["status"] == "error" or j["status"] == "failed"
+    assert "rien n'a été écrit" in j["error"] and not db.get_project(pid)["doc"]["scenes"]
+
+
+def test_mode_et_type_coherents():
+    assert verite.fit({"truth": "invente", "type": "actualite"})["type"] == "histoire"
+    assert verite.fit({"truth": "vrai", "type": "histoire"})["type"] == "documentaire-histoire"
+    assert verite.fit({"truth": "vrai", "type": "horreur"})["type"] == "horreur"
+    assert not script.talks({"truth": "vrai", "type": "film", "prompt": "un dialogue entre deux marins"})
+    assert demande.explicit("Raconte-moi une histoire vraie")["truth"] == "vrai"
+    assert demande.explicit("Invente une histoire de pirates")["truth"] == "invente"
+    assert "truth" not in demande.explicit("Un film de science-fiction") and "truth" not in demande.explicit("Un chat sur un toit")
+
+
+def test_contradictions_corrigees(monkeypatch):
+    replies = [{"erreurs": [{"ligne": 2, "probleme": "Elle est partie au plan 1", "texte": "La lettre de Maud est sur la table."}]}, {"erreurs": []}]
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: replies.pop(0))
+    b = {"promesse": "p", "regles": ["r"], "personnages": [], "lieux": ["l"], "chronologie": [], "indices": [], "fin": "f"}
+    scenes = [script.new_scene(narration="Maud quitte l'île.", visual="A boat"), script.new_scene(narration="Maud est à table.", visual="A table")]
+    assert fiction.check("s", b, scenes, [], Ctx) == []
+    assert scenes[1]["narration"] == "La lettre de Maud est sur la table." and "Cohérence" in scenes[1]["corrected"] and not replies
+
+
+@pytest.fixture
+def site(monkeypatch):
+    pages = {"/robots.txt": "User-agent: *\nDisallow: /prive", "/a": "<html><head><meta property='og:title' content='Un titre'><meta property='og:site_name' content='Le Site'>"
+             "<meta property='article:published_time' content='2026-12-28T10:00'></head><body><nav><p>" + "Menu à ignorer entièrement ici " * 5 + "</p></nav><p>"
+             + "Le volcan islandais est entré en éruption lundi matin selon les autorités. " * 3 + "</p><p>" + "Les habitants du village voisin ont été évacués dans la nuit. " * 3 + "</p></body></html>"}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            ok = self.path in pages
+            self.send_response(302 if self.path == "/vers" else 200 if ok or self.path == "/prive" else 404)
+            if self.path == "/vers":
+                self.send_header("location", "http://192.168.1.1/")
+            self.end_headers()
+            self.wfile.write(pages.get(self.path, "").encode())
+
+        def log_message(self, *a):
+            pass
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    real = enquete.public
+    monkeypatch.setattr(enquete, "public", lambda u: u.startswith("http://127.0.0.1:") or real(u))
+    yield f"http://127.0.0.1:{s.server_port}"
+    s.shutdown()
+
+
+def test_lecture_d_un_article(site):
+    w = enquete.Web()
+    a = w.article(site + "/a", "lien", {"volcan"})
+    assert (a["title"], a["site"], a["date"]) == ("Un titre", "Le Site", "2026-12-28")
+    assert "évacués" in a["text"] and "Menu" not in a["text"]
+    assert w.article(site + "/prive", "lien", {"volcan"}) is None          # robots.txt respecté
+    with pytest.raises(enquete.httpx.UnsupportedProtocol):
+        w.get(site + "/vers")                                              # jamais le réseau local
+
+
+def test_adresses_locales_refusees():
+    for u in ("http://127.0.0.1/", "http://192.168.1.1/", "file:///etc/passwd", "http://[::1]/", "http://localhost:7865/", "https://u:p@exemple.fr/"):
+        assert not enquete.public(u)
+
+
+def test_flux_piege_refuse():
+    assert enquete.feed(b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><rss><channel><item><title>&a;</title><link>https://a</link></item></channel></rss>') == []
+    f = enquete.feed(b"<rss><channel><item><title>T</title><link>https://a</link><description>&lt;p&gt;Bonjour&lt;/p&gt;</description><pubDate>Mon, 28 Dec 2026 10:00:00 +0100</pubDate></item></channel></rss>")
+    assert f == [{"title": "T", "text": "Bonjour", "url": "https://a", "date": "2026-12-28"}]

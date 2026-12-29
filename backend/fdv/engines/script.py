@@ -3,7 +3,7 @@ import re
 
 from ..db import new_id
 from ..jobs import UserError
-from . import cinema, demande, llm
+from . import cinema, demande, fiction, llm, verite
 from .synth import AMBIENCES
 from .voice.textfr import normalize, sentences
 from .voice.voices import EMOTIONS
@@ -145,7 +145,8 @@ def from_text(brief) -> tuple[dict, list]:
 
 # --- écriture par le modèle ---
 def _system(brief):
-    label, factual, tone = TYPES.get(brief["type"], TYPES["documentaire-histoire"])
+    label, _, tone = TYPES.get(brief["type"], TYPES["documentaire-histoire"])
+    factual = verite.factual(brief)
     return (f"Tu es scénariste et réalisateur professionnel. Tu prépares une vidéo : {label} ({tone}). "
             "La narration est en français impeccable, naturelle à l'oral, avec des phrases courtes et variées, sans clichés ni répétitions. "
             "Écris comme un grand narrateur parle : sujet, verbe, complément, mots courants, images fortes. Vérifie chaque genre et chaque accord. "
@@ -156,11 +157,14 @@ def _system(brief):
             "Montre le sujet vivant et en action. Squelettes, fossiles ou musée seulement si la narration parle de fouilles ou de restes. "
             "Décris un phénomène par ce qu'il est, sans image toute faite : un impact d'astéroïde est une boule de feu à l'horizon et un rideau de roches projetées, jamais un « mushroom cloud ». "
             "Ne demande jamais de texte écrit dans l'image. Respecte la réalité de l'époque et du lieu : vêtements, architecture, espèces, objets. "
-            + ("Tu t'appuies sur les sources fournies et n'inventes ni chiffre, ni date, ni citation." if factual else ""))
+            + ("Tu t'appuies sur les sources fournies et n'inventes ni chiffre, ni date, ni citation. " if factual else "")
+            + (f"Nous sommes le {verite.today()}. " + verite.RULES if brief.get("truth") == "vrai" else ""))
 
 
 def talks(brief) -> bool:
     """Des personnages parlent-ils à l'image ? Jamais dans un sujet factuel, sauf demande expresse."""
+    if brief.get("truth") == "vrai":
+        return False      # faire parler une personne réelle, ce serait inventer ses mots
     asked = re.search(r"\bdialogu|\bconversation|\bse parlent|\bdiscutent|\br[ée]pliques?\b|\bpersonnages? (?:qui )?parl", brief["prompt"], re.I)
     return bool(asked) or brief["type"] in ("film", "court-metrage")
 
@@ -172,11 +176,14 @@ def shot_seconds(brief) -> float:
 
 def write(brief, sources, ctx) -> tuple[dict, list]:
     total = max(10, int(brief["duration"]))
-    system, factual = _system(brief), TYPES.get(brief["type"], ("", False))[1]
-    src = "\n\n".join(f"[{s['id']}] {s['title']}\n{s['text']}" for s in sources)
+    system, factual, true, notes = _system(brief), verite.factual(brief), brief.get("truth") == "vrai", []
+    src = verite.text(sources)
     ctx.progress(.08, "Compréhension de la demande")
     intent = demande.analyse(brief, src, ctx)
     sheet, spoken = demande.brief_text(intent), talks(brief)
+    story = fiction.bible(system, brief, sheet, ctx) if brief.get("truth") == "invente" else None
+    if story:
+        sheet += "\n\nProjet de l'histoire, à suivre exactement :\n" + fiction.text(story)
     ctx.progress(.12, "Construction du plan")
     n_ch = max(1, min(12, round(total / 45)))
     plan = llm.ask_json(system, f"""Demande de l'utilisateur :
@@ -264,11 +271,19 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         _review(system, brief, scenes, src, ctx)
         for sc in scenes:
             sc["checks"] = unsupported_numbers(sc["narration"], sources)
+    if true:
+        scenes, notes = verite.prove(scenes, sources, ctx)
+        verite.prove_title(script, sources, brief, ctx)
+        script["facts"] = []
+    if story:
+        script["story"] = story
+        notes = [f"À relire, contradiction possible. {x}" for x in fiction.check(system, story, scenes, chars, ctx)]
     _cover(system, intent, scenes, ctx)
     for sc in scenes:
         _framing(sc)
     scenes = _short(_one_speaker(scenes, chars))
     cinema.direct(scenes, places)
+    script["notes"] = notes
     return script, scenes
 
 

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, audio, components, config, db, downloads, hardware, jobs, library, pipeline, registry, remote, voicebench
-from .engines import comfy, controle, demande, llm, render, script, subtitles, synth
+from .engines import comfy, controle, demande, llm, render, script, subtitles, synth, verite
 from .engines.voice import voices
 from .engines.voice.textfr import sentences
 from .jobs import UserError
@@ -53,6 +53,7 @@ def project(pid):
     p["busy"] = jobs.busy_project(pid)
     for s in p["doc"]["scenes"]:
         im = s["assets"].get("image")
+        s["pending"] = verite.pending(s) if p["doc"]["brief"].get("truth") == "vrai" else []
         s["stale_image"] = bool(im) and not pipeline.current(pid, im, pipeline.image_sig(p["doc"], s))
         s["sentences"] = sentences(s["narration"])
         lines = (s["assets"].get("voice") or {}).get("lines", [])
@@ -64,7 +65,7 @@ def project(pid):
 @app.get("/api/options")
 def options():
     pair = lambda d: [{"id": k, "name": v[0] if isinstance(v, tuple) else v} for k, v in d.items()]
-    return {"version": __version__, "brief": pipeline.BRIEF, "types": pair(script.TYPES), "styles": pair(script.STYLES), "cameras": pair(script.CAMERAS), "shots": pair(script.SHOTS),
+    return {"version": __version__, "brief": pipeline.BRIEF, "types": [{"id": k, "name": v[0], "factual": v[1], "never_true": k in verite.NEVER_TRUE} for k, v in script.TYPES.items()], "styles": pair(script.STYLES), "cameras": pair(script.CAMERAS), "shots": pair(script.SHOTS),
             "transitions": pair(script.TRANSITIONS), "ambiences": pair(synth.AMBIENCES), "grades": pair(render.GRADES), "subtitles": pair(subtitles.STYLES),
             "emotions": pair(voices.EMOTIONS), "qualities": [{"id": k, "name": v[0], "note": v[1]} for k, v in pipeline.QUALITIES.items()],
             "moments": pair(script.MOMENTS), "defects": controle.KINDS, "library": library.KINDS, "formats": list(render.FORMATS), "profiles": [{"id": k, **v} for k, v in render.PROFILES.items()]}
@@ -388,7 +389,7 @@ def delete_scene(pid, sid):
     return project(pid)
 
 
-ACTIONS = {"script", "generate", "voices", "image", "clip", "character", "music", "rewrite", "render", "place", "sounds"}
+ACTIONS = {"script", "generate", "voices", "image", "clip", "character", "music", "rewrite", "render", "place", "sounds", "verify"}
 
 
 @app.post("/api/projects/{pid}/run/{kind}")
@@ -397,7 +398,7 @@ def run(pid, kind, b: dict = Body(default={})):
     if kind not in ACTIONS:
         raise HTTPException(404, "Action inconnue")
     allowed = {"generate": {"stop_after_script", "export"}, "voices": {"scene"}, "image": {"scene"}, "clip": {"scene"}, "character": {"character"}, "place": {"place"},
-               "rewrite": {"scene", "instruction"}, "render": {"profile", "codec", "container", "subs", "draft"}}.get(kind, set())
+               "verify": {"scene"}, "rewrite": {"scene", "instruction"}, "render": {"profile", "codec", "container", "subs", "draft"}}.get(kind, set())
     if set(b) - allowed:
         raise UserError("Paramètre inconnu.")
     return jobs.submit(kind, pid, **b)

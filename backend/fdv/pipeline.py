@@ -10,6 +10,7 @@ from pathlib import Path
 import httpx
 
 from . import audio, config, db
+from .engines import verite
 from .engines import comfy, controle, llm, render, research, script, synth
 from .engines.voice import engines as voice_engines
 from .engines.voice import voices
@@ -17,7 +18,7 @@ from .engines.voice.narrator import Narrator
 from .engines.voice.textfr import sentences
 from .jobs import UserError, handler
 
-BRIEF = {"prompt": "", "mode": "ia", "source_text": "", "duration": 60, "type": "documentaire-histoire", "style": "photorealiste", "voice": "homme-documentaire",
+BRIEF = {"prompt": "", "truth": "", "links": "", "mode": "ia", "source_text": "", "duration": 60, "type": "documentaire-histoire", "style": "photorealiste", "voice": "homme-documentaire",
          "speed": 1.0, "pitch": 0.0, "format": "9:16", "quality": "equilibre", "subtitles": "mobile", "research": True, "review": True, "grade": "cinema", "grain": False,
          "vignette": False, "title_card": True, "outro": "", "music": "ia", "music_volume": .4, "ambience_volume": .35}
 QUALITIES = {"rapide": ("Rapide", "Images animées par des mouvements de caméra"),
@@ -85,7 +86,13 @@ def do_script(ctx, pid):
     else:
         if not b["prompt"].strip():
             raise UserError("Décris d'abord la vidéo que tu veux.")
-        if b["research"] and script.TYPES.get(b["type"], ("", False))[1]:
+        b = verite.fit(b)
+        if b["truth"] == "vrai":
+            try:
+                sources, notes = verite.investigate(b, ctx)
+            except httpx.HTTPError:
+                raise UserError("La recherche de sources a échoué : vérifie ta connexion Internet. Rien n'a été écrit, pour ne rien inventer.")
+        elif not b["truth"] and b["research"] and script.TYPES.get(b["type"], ("", False))[1]:
             ctx.progress(.02, "Recherche documentaire")
             try:
                 sources = research.search(script.queries(b, ctx), check=ctx.check)
@@ -94,9 +101,11 @@ def do_script(ctx, pid):
             if not sources and not notes:
                 notes.append("Aucune source trouvée : les faits de cette vidéo ne sont pas vérifiés.")
         sc, scenes = script.write({**b, **{f"_{k}": [x for x in d["script"].get(k, []) if x.get("kept")] for k in ("characters", "places")}}, sources, ctx)
+        notes += sc.pop("notes", [])
 
     def f(x):
-        x.update(script=sc, scenes=scenes, sources=[{k: v for k, v in s.items() if k != "text"} for s in sources], warnings=notes, music=None, render=None, quality=None)
+        x.update(script=sc, scenes=scenes, sources=[{k: v for k, v in s.items() if k != "text" or b.get("truth") == "vrai"} for s in sources], warnings=notes, music=None, render=None, quality=None)
+        x["brief"]["type"] = b["type"]
     db.edit_project(pid, f)
 
 
@@ -714,7 +723,24 @@ def job_rewrite(ctx, scene, instruction):
     ctx.progress(.1, "Réécriture du plan")
     d = doc_of(ctx.project_id)
     new = script.rewrite(d, db.scene_of(d, scene), instruction, ctx)
+    if d["brief"].get("truth") == "vrai" and new["narration"]:
+        new.update(verite.recheck(d, new["narration"], ctx))
     patch_scene(ctx.project_id, scene, lambda s: s.update(new))
+
+
+@handler("verify")
+def job_verify(ctx, scene):
+    """Revérifie un plan dont l'utilisateur a changé le texte. Rien n'est réécrit : les phrases sans preuve sont signalées."""
+    d = doc_of(ctx.project_id)
+    ctx.progress(.1, "Vérification des phrases")
+    rows = sentences(db.scene_of(d, scene)["narration"])
+    if not d["sources"] or not rows:
+        raise UserError("Ce plan n'a ni texte ni source à vérifier.")
+    got = verite.verify(rows, d["sources"], ctx)
+    proofs = [{"text": t, **p} for t, v in zip(rows, got) if v["ok"] for p in v["proofs"]]
+    patch_scene(ctx.project_id, scene, lambda s: s.update(
+        proofs=proofs, sources=list(dict.fromkeys(p["source"] for p in proofs)), nature="source" if proofs else "a_verifier",
+        cleared=[t for t, v in zip(rows, got) if v["ok"]], checks=[f"{v['why']} « {t} »" for t, v in zip(rows, got) if not v["ok"]]))
 
 
 @handler("render")

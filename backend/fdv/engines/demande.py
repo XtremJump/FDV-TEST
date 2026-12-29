@@ -72,6 +72,10 @@ def explicit(prompt: str) -> dict:
     has = lambda p: re.search(p, t)
     if d := seconds(t):
         out["duration"] = d
+    if has(r"\b(histoire inventee|inventee?s?|invente (?:une|moi)|imagine (?:une|moi)|imaginaire|fictive?|fiction)\b") and not has(r"\bscience[- ]fiction\b|\bpas (?:une )?(?:fiction|invente)|\brien d'invente|\bn'invente"):
+        out["truth"] = "invente"
+    elif has(r"\b(histoire vraie|histoires vraies|faits? reels?|vraie histoire|vraies histoires|vrais faits|100 ?% vrai|que du vrai|actualites?|n'invente rien)\b"):
+        out["truth"] = "vrai"
     if has(r"\b(carre|1:1)\b"):
         out["format"] = "1:1"
     elif has(r"\b(21:9|cinemascope)\b"):
