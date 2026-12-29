@@ -17,11 +17,11 @@ function Rented({ s, set }: { s: S; set: (x: Partial<S>) => Promise<void> }) {
   useEffect(() => { load() }, [s.remote, s.comfy_url])
   const make = () => api<{ script: string; size: number }>('/api/remote/script', 'POST', { packs: pick }).then(setScript, e => say(e.message, true))
   return <section><h2>Carte graphique louée</h2>
-    <p className="dim">Facultatif et payant chez un hébergeur de ton choix. Sans elle, tout reste gratuit sur ton PC. Avec elle, tes descriptions et tes images partent sur la machine louée ; le scénario et les voix restent chez toi.</p>
+    <p className="dim">Facultatif et payant chez un hébergeur de ton choix. Sans elle, tout reste gratuit sur ton PC. Avec elle, tes descriptions et tes images partent sur la machine louée ; le scénario et la narration restent chez toi. Seules les répliques à synchroniser avec des lèvres y sont envoyées.</p>
     <Check label="Calculer les images et les vidéos sur la carte louée" value={s.remote} onChange={v => set({ remote: v })} />
     {r && s.remote && <p className={r.ok ? '' : 'warnline'}>{r.ok ? `Connectée : ${r.name}, ${Math.round((r.vram_total ?? 0) / 1024)} Go, ${r.packs?.length} modèle(s) prêts.` : r.why}</p>}
     <h3>1. Choisis les modèles à y installer</h3>
-    {r?.choices.map(c => <Check key={c.id} label={`${c.name}, ${size(c.size)}`} hint={`${c.role}. ${c.vram}.`} value={pick.includes(c.id)} onChange={v => { setPick(v ? [...pick, c.id] : pick.filter(x => x !== c.id)); setScript(undefined) }} />)}
+    {r?.choices.map(c => <Check key={c.id} label={`${c.name}, ${size(c.size)}`} hint={`${c.role}.`} value={pick.includes(c.id)} onChange={v => { setPick(v ? [...pick, c.id] : pick.filter(x => x !== c.id)); setScript(undefined) }} />)}
     <h3>2. Lance ce script sur la machine</h3>
     <p className="dim">Linux avec carte NVIDIA, 24 Go conseillés. Le script contient ton mot de passe : ne le partage pas.</p>
     {script ? <><textarea readOnly rows={7} className="code" value={script.script} onFocus={e => e.target.select()} /><div className="row wrap"><button className="small" onClick={() => navigator.clipboard.writeText(script.script).then(() => say('Script copié.'), () => say('Copie impossible : sélectionne le texte.', true))}>Copier</button><small className="dim">{size(script.size)} seront téléchargés là-bas.</small></div></>

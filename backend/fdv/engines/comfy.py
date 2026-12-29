@@ -151,6 +151,8 @@ def stop():
 
 def release():
     """Rend la mémoire graphique sans fermer ComfyUI."""
+    if remote():
+        return
     try:
         _post("/free", json={"unload_models": True, "free_memory": True}, timeout=3)
         time.sleep(1.5)
@@ -291,6 +293,13 @@ def _need(pack):
         raise UserError(why + ("" if remote() else " (page Moteurs IA)"))
 
 
+def _claim(ctx):
+    """Réserve la carte du PC. Sur une carte louée, le modèle de scénario et les voix gardent leur place ici."""
+    if not remote():
+        gpu.use("comfy")
+    start(ctx.check if ctx else None)
+
+
 def _go(graph_out, dest, ctx):
     return run(graph_out[0], graph_out[1], dest, ctx)
 
@@ -298,8 +307,7 @@ def _go(graph_out, dest, ctx):
 def image(prompt, fmt, seed, dest, ctx=None, refs=()):
     engine = "klein" if refs else config.load()["image_engine"]
     _need(engine)
-    gpu.use("comfy")
-    start(ctx.check if ctx else None)
+    _claim(ctx)
     w, h = IMAGE_SIZES[fmt]
     g = workflows.klein(prompt, w, h, seed, [upload(r) for r in refs[:3]]) if engine == "klein" else getattr(workflows, engine)(prompt, w, h, seed)
     return {**_go(g, dest, ctx), "engine": engine}
@@ -308,8 +316,7 @@ def image(prompt, fmt, seed, dest, ctx=None, refs=()):
 def clip(prompt, fmt, seed, src, dest, ctx=None, engine=None):
     engine = engine or config.load()["video_engine"]
     _need(engine)
-    gpu.use("comfy")
-    start(ctx.check if ctx else None)
+    _claim(ctx)
     w, h = CLIP_SIZES[engine][fmt]
     return {**_go(getattr(workflows, engine)(prompt, w, h, seed, upload(src)), dest, ctx), "engine": engine}
 
@@ -323,16 +330,14 @@ def polish(src, fps, dest, ctx=None):
     relay, rife = ready("relayvsr")[0], ready("rife")[0] and fps < 30
     if not relay and not rife:
         return None
-    gpu.use("comfy")
-    start(ctx.check if ctx else None)
+    _claim(ctx)
     return {**_go(workflows.nettete(upload(src), fps, relay, rife), dest, ctx), "engine": "+".join(x for x, on in (("relayvsr", relay), ("rife", rife)) if on)}
 
 
 def talk(prompt, fmt, seed, src, sound, dest, ctx=None, previous=None):
     """Plan où le personnage de l'image prononce l'enregistrement. previous : ce qui est déjà tourné, à prolonger."""
     _need("infinitetalk")
-    gpu.use("comfy")
-    start(ctx.check if ctx else None)
+    _claim(ctx)
     w, h = CLIP_SIZES["wan22_14b"][fmt]
     g = workflows.infinitetalk(prompt, w, h, seed, upload(src), upload(sound), previous=upload(previous) if previous else None)
     return {**_go(g, dest, ctx), "engine": "infinitetalk"}
@@ -340,13 +345,11 @@ def talk(prompt, fmt, seed, src, sound, dest, ctx=None, previous=None):
 
 def music(tags, seconds, seed, dest, ctx=None):
     _need("ace_step")
-    gpu.use("comfy")
-    start(ctx.check if ctx else None)
+    _claim(ctx)
     return {**_go(workflows.ace_step(tags, min(240, max(20, seconds)), seed), dest, ctx), "engine": "ace_step"}
 
 
 def sound(prompt, seconds, seed, dest, ctx=None):
     _need("sfx")
-    gpu.use("comfy")
-    start(ctx.check if ctx else None)
+    _claim(ctx)
     return {**_go(workflows.sfx(prompt, min(12, max(2, seconds)), seed), dest, ctx), "engine": "sfx"}

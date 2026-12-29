@@ -120,7 +120,8 @@ _GUIDE = """Work in this order.
 def score(r, tech=(), photo=True) -> float:
     """Note sur 10. Un défaut majeur suffit à refuser l'image, quelle que soit son allure générale."""
     bad = [d for d in r["defects"] if photo or d["kind"] not in PHOTO_ONLY]
-    s = 10 - sum({1: .5, 2: 1.6, 3: 4}[d["severity"]] for d in bad) - 4 * (not r["matches"]) - 3 * len(tech)
+    # L'aspect artificiel est déjà compté par le réalisme : seul un cas flagrant pèse en plus.
+    s = 10 - sum({1: .4, 2: 1.2, 3: 4}[d["severity"]] for d in bad if d["kind"] != "artificiel" or d["severity"] == 3) - 4 * (not r["matches"]) - 3 * len(tech)
     if photo:
         s -= max(0, 7 - r["realism"]) * .6
     return round(max(0, min(10, s)), 1)
@@ -142,6 +143,20 @@ def review_image(src, wanted, *, avoid=(), refs=(), photo=True, check=None) -> d
                + f"\nRequested picture:\n{wanted}\n" + (f"\nTypical mistakes for this topic: {'; '.join(avoid)}\n" if avoid else "") + "\n" + _GUIDE)
         r = _ask(ask, views + ref, check)
     return {"score": score(r, tech, photo), "defects": r["defects"], "fix": r["fix"].strip()[:200], "tech": tech, "seen": r["seen"], "realism": r["realism"], "matches": r["matches"]}
+
+
+def prefer(files, wanted, *, photo=True, check=None) -> int:
+    """La meilleure de plusieurs images presque à égalité. Le modèle compare bien mieux deux images qu'il ne les note séparément."""
+    from .script import I, S, _arr, _obj
+    with tempfile.TemporaryDirectory() as t:
+        views = [_shot(f, t, str(k), side=896) for k, f in enumerate(files)]
+        r = llm.ask_json(_SYS, f"""These {len(files)} pictures, in order, are alternatives for the same shot of a film:
+{wanted}
+
+For each one, in one sentence: {'what looks computer-generated or wrong, and what looks like a real photograph' if photo else 'its errors and its qualities'}.
+Then "best": the number (1 to {len(files)}) of the one a demanding director would keep: correct anatomy first, then {'closest to a real photograph' if photo else 'visual quality'}, then fidelity to the request.""",
+                         _obj(notes=_arr(S, len(files), len(files)), best=I), temperature=.1, check=check, images=views)
+    return min(len(files), max(1, r["best"])) - 1
 
 
 def review_clip(src, wanted, *, photo=True, check=None) -> dict:

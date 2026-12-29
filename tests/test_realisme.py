@@ -96,6 +96,7 @@ def usine(moteurs, monkeypatch):
         monkeypatch.setattr(comfy, k, f)
     monkeypatch.setattr(controle, "available", lambda: (True, ""))
     monkeypatch.setattr(controle, "review_image", lambda *a, **k: note(u.notes.pop(0) if u.notes else 9))
+    monkeypatch.setattr(controle, "prefer", lambda f, *a, **k: 0)
     monkeypatch.setattr(controle, "review_clip", lambda *a, **k: note(u.prises.pop(0) if u.prises else 9))
     return u
 

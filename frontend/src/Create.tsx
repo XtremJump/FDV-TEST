@@ -29,7 +29,7 @@ export default function Create({ preset }: { preset?: string }) {
   const b: Brief = { ...base, ...read, ...(read.format && !mine.includes('subtitles') && !read.subtitles && base.subtitles !== 'aucun' ? { subtitles: read.format === '9:16' || read.format === '4:5' ? 'mobile' : 'classique' } : {}) }
   const up = (x: Partial<Brief>) => { set({ ...base, ...x }); setMine([...new Set([...mine, ...Object.keys(x).filter(k => k !== 'prompt')])]) }
   const own = b.mode === 'texte'
-  const label = (list: { id: string; name: string }[], id?: string) => list.find(x => x.id === id)?.name
+  const label = (list: { id: string; name: string }[], id?: string) => list.find(x => x.id === id)?.name.toLowerCase()
   const heard = [read.duration && long(read.duration), label(options.types, read.type), label(voices, read.voice) && `voix : ${label(voices, read.voice)}`, label(options.styles, read.style), read.format && `format ${read.format}`, read.music === 'aucune' && 'sans musique', read.subtitles === 'aucun' && 'sans sous-titres'].filter(Boolean)
   const missing = [...new Set([!own && ready && !ready.scenario.ok && ready.scenario.why, ready && !ready.images.ok && ready.images.why, b.quality !== 'rapide' && ready && !ready.video.ok && ready.video.why].filter(Boolean))] as string[]
   const plans = Math.round((own ? b.source_text.split(/\s+/).length / 2.35 : b.duration) / (['cinema', 'ultra'].includes(b.quality) ? 5 : 6.5))

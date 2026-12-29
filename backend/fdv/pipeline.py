@@ -263,6 +263,10 @@ def _judge_images(ctx, pid, sid) -> float | None:
     if not known:
         return None
     best = max(known, key=lambda t: t["score"])
+    close = [t for t in known if t["score"] >= best["score"] - 1][:4]
+    if len(close) > 1:
+        k = judge(pid, controle.prefer, [folder(pid) / t["file"] for t in close], wanted(d, s), photo=is_photo(d), check=ctx.check)
+        best = close[k] if k is not None else best
 
     def f(x):
         x["assets"]["image"] = {**im, "file": best["file"], "score": best["score"], "issues": best["issues"], "checked": True}
