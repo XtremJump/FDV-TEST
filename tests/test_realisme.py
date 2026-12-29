@@ -455,3 +455,9 @@ def test_narrateur_se_tait_et_dialogues_relus(monkeypatch):
         progress = staticmethod(lambda *x: None)
     script._polish({}, [a, b], C)
     assert b["dialogue"][0]["text"] == "Tu as tort..." and b["narration"] == ""
+
+
+def test_un_seul_visage_quand_un_des_deux_parle():
+    s = script.new_scene(visual="Two brothers by a stove", characters=["a", "b"], dialogue=[{"who": "b", "text": "Non.", "emotion": "colere"}])
+    r = script._one_speaker([s], [{"id": "a", "name": "Thomas"}, {"id": "b", "name": "Léon"}])[0]
+    assert r["shot"] == "epaule" and r["visual"].startswith("Léon faces the camera") and "Thomas listens, seen only from behind" in r["visual"]

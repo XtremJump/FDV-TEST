@@ -266,7 +266,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     _cover(system, intent, scenes, ctx)
     for sc in scenes:
         _framing(sc)
-    scenes = _one_speaker(scenes)
+    scenes = _one_speaker(scenes, chars)
     cinema.direct(scenes, places)
     return script, scenes
 
@@ -307,7 +307,7 @@ def _hush(scenes):
             s["narration"] = ""
 
 
-def _one_speaker(scenes):
+def _one_speaker(scenes, chars=()):
     """Champ, contrechamp : un plan par personnage qui parle. Les lèvres se synchronisent alors sans confusion, et le montage est celui d'un vrai dialogue."""
     out = []
     for s in scenes:
@@ -318,6 +318,12 @@ def _one_speaker(scenes):
             else:
                 runs.append([l])
         if len(runs) < 2:
+            if runs and len(s["characters"]) == 2 and runs[0][0]["who"] in s["characters"]:
+                # Deux visages de face : les deux bouches bougeraient. Celui qui écoute est montré de dos, en amorce.
+                name, who = {c["id"]: c["name"] for c in chars}, runs[0][0]["who"]
+                other = next(c for c in s["characters"] if c != who)
+                s["shot"] = "epaule"
+                s["visual"] = f"{name.get(who, 'The speaker')} faces the camera and speaks. {name.get(other, 'The listener')} listens, seen only from behind, out of focus in the foreground. {s['visual']}"
             out.append(s)
             continue
         for k, run in enumerate(runs):
