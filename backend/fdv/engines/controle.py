@@ -98,8 +98,12 @@ _SYS = ("You are the picky quality supervisor of a film studio. You inspect AI-g
 
 def _ask(prompt, images, check=None, extra=None):
     from .script import I, S, _arr, _enum, _obj
-    r = llm.ask_json(_SYS, prompt, _obj(seen=S, counts=S, defects=_arr(_obj(kind=_enum(KINDS), where=S, detail=S, severity=I), hi=6), matches={"type": "boolean"}, realism=I, fix=S, **(extra or {})),
+    r = llm.ask_json(_SYS, prompt, _obj(seen=S, subjects=_arr(_obj(what=S, left_end=S, right_end=S, heads=I, limbs=S), hi=8), defects=_arr(_obj(kind=_enum(KINDS), where=S, detail=S, severity=I), hi=6), matches={"type": "boolean"}, realism=I, fix=S, **(extra or {})),
                      temperature=.1, check=check, images=images)
+    for x in r["subjects"]:      # recompté ici : le modèle décrit parfois deux têtes sans en tirer la conclusion
+        if x["heads"] > 1 and not any(d["kind"] in ("double", "anatomie") and d["severity"] >= 3 for d in r["defects"]):
+            r["defects"].append({"kind": "double", "where": x["what"][:80], "detail": f"{x['heads']} têtes sur un seul corps", "severity": 3})
+            r["fix"] = r["fix"] or "each body has exactly one single head"
     for d in r["defects"]:
         d["severity"] = min(3, max(1, d["severity"]))
     r["realism"] = min(10, max(0, r["realism"]))
@@ -108,7 +112,8 @@ def _ask(prompt, images, check=None, extra=None):
 
 _GUIDE = """Work in this order.
 1. "seen": describe in one or two sentences what is really in the picture, before reading anything into it.
-2. "counts": for each person or animal that is large enough to judge: number of heads, arms or legs, and for clearly visible hands the number of fingers. Follow each limb to its body.
+2. "subjects": every person or animal large enough to judge, from left to right, one entry per BODY. Follow the outline of the body from one end to the other: "left_end" and "right_end" say what is really there (head, tail, back, hidden...).
+ "heads": number of heads attached to this one body. "limbs": arms or legs that you can see, and the number of fingers of clearly visible hands. Empty list if there is no living being.
 3. "defects": visible errors only. kind: mains = hands, visage = face, anatomie = extra, missing or fused limbs, double = duplicated head, body part or cloned subject, objet = broken or melted object, flottant = floating element,
  lumiere = inconsistent light or shadow, epoque = anachronism, science = scientifically wrong, sujet = main subject missing or wrong, texte = stray text, artificiel = plastic, CGI or painted look, materiel = film equipment, continuite = differs from the reference.
  severity: 3 = any viewer would notice at once, 2 = noticeable on a second look, 1 = minor. "detail" and "where" in French, one short phrase each. Empty list if nothing is wrong.
@@ -145,8 +150,14 @@ def review_image(src, wanted, *, avoid=(), refs=(), photo=True, check=None) -> d
     return {"score": score(r, tech, photo), "defects": r["defects"], "fix": r["fix"].strip()[:200], "tech": tech, "seen": r["seen"], "realism": r["realism"], "matches": r["matches"]}
 
 
-def prefer(files, wanted, *, photo=True, check=None) -> int:
-    """La meilleure de plusieurs images presque à égalité. Le modèle compare bien mieux deux images qu'il ne les note séparément."""
+def prefer(files, wanted, *, photo=True, check=None) -> int | None:
+    """La meilleure de plusieurs images presque à égalité. La question est posée dans les deux ordres : si la réponse change, elle dépend de la place des images et non de leur qualité, et elle est ignorée (None)."""
+    a = _best(files, wanted, photo, check)
+    b = len(files) - 1 - _best(files[::-1], wanted, photo, check)
+    return a if a == b else None
+
+
+def _best(files, wanted, photo, check) -> int:
     from .script import I, S, _arr, _obj
     with tempfile.TemporaryDirectory() as t:
         views = [_shot(f, t, str(k), side=896) for k, f in enumerate(files)]

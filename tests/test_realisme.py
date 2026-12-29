@@ -389,3 +389,16 @@ def test_personnage_reutilise_dans_une_autre_video(api, maison):  # noqa: F811
     api.delete(f"/api/library/{x['id']}")
     assert library.listing() == [] and (pipeline.folder(p["id"]) / n["ref"]).exists()
     assert script._merge([n], [{"name": "léa"}, {"name": "Paul"}])[1:] == [{"name": "Paul"}]
+
+
+def test_deux_tetes_et_preference_stable(monkeypatch, maison):
+    from fdv.engines import llm
+    rep = {"seen": "", "subjects": [{"what": "Triceratops", "left_end": "head", "right_end": "head", "heads": 2, "limbs": "4"}], "defects": [], "matches": True, "realism": 9, "fix": ""}
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: json.loads(json.dumps(rep)))
+    f = maison / "a.png"
+    audio.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x240", "-frames:v", 1, f])
+    r = controle.review_image(f, "a herd")
+    assert r["score"] < controle.PASS and "deux" not in r["fix"] and "2 têtes" in controle.words(r)
+    choix = iter([1, 2, 1, 1])          # d'abord cohérent dans les deux ordres, puis toujours la première place
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"notes": ["", ""], "best": next(choix)})
+    assert controle.prefer([f, f], "x") == 0 and controle.prefer([f, f], "x") is None
