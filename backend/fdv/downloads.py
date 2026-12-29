@@ -32,7 +32,7 @@ def fetch(url, dest: Path, tell=lambda done, total: None, check=lambda: None, si
         if size and have == size:
             break
         try:
-            with httpx.stream("GET", url, headers={"Range": f"bytes={have}-"} if have else {}, follow_redirects=True, timeout=httpx.Timeout(60, connect=20)) as r:
+            with httpx.stream("GET", url, headers={"Accept-Encoding": "identity", **({"Range": f"bytes={have}-"} if have else {})}, follow_redirects=True, timeout=httpx.Timeout(60, connect=20)) as r:
                 if r.status_code == 416:
                     break
                 if r.status_code in (401, 403, 404):

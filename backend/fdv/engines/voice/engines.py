@@ -7,10 +7,10 @@ import wave
 from pathlib import Path
 
 from ... import config, registry
-from ...jobs import Cancelled
+from ...jobs import Cancelled, UserError
 
 
-class VoiceError(Exception):
+class VoiceError(UserError):
     """fatal=True : le moteur entier est hors service, inutile d'essayer une autre prise."""
 
     def __init__(self, msg, fatal=False):
