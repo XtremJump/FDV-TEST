@@ -18,6 +18,7 @@ KINDS = {"mains": "Mains ou doigts incorrects", "visage": "Visage déformé", "a
          "texte": "Texte ou logo parasite", "artificiel": "Rendu artificiel", "materiel": "Matériel de tournage visible", "continuite": "Personnage ou décor différent"}
 # Sans objet pour un dessin ou une peinture
 PHOTO_ONLY = {"artificiel", "lumiere"}
+BODY = {"mains", "visage", "anatomie", "double"}      # ce que l'œil humain ne pardonne pas
 PASS = 7
 
 
@@ -119,14 +120,15 @@ _GUIDE = """Work in this order.
  severity: 3 = any viewer would notice at once, 2 = noticeable on a second look, 1 = minor. "detail" and "where" in French, one short phrase each. Empty list if nothing is wrong.
 4. "matches": does it show the main subject and action of the request?
 5. "realism": 0 to 10, 10 = indistinguishable from a real photograph.
-6. "fix": one short English phrase to ADD to the generation prompt so the worst defect disappears, stated positively (what must be seen, with exact numbers). Empty if no defect."""
+6. "fix": one short English phrase to ADD to the generation prompt so the worst defect disappears, stated positively (what must be seen, with exact numbers). Empty if no defect.
+Every "where" and "detail" is written in French."""
 
 
 def score(r, tech=(), photo=True) -> float:
     """Note sur 10. Un défaut majeur suffit à refuser l'image, quelle que soit son allure générale."""
     bad = [d for d in r["defects"] if photo or d["kind"] not in PHOTO_ONLY]
     # L'aspect artificiel est déjà compté par le réalisme : seul un cas flagrant pèse en plus.
-    s = 10 - sum({1: .4, 2: 1.2, 3: 4}[d["severity"]] for d in bad if d["kind"] != "artificiel" or d["severity"] == 3) - 4 * (not r["matches"]) - 3 * len(tech)
+    s = 10 - sum({1: .4, 2: 2 if d["kind"] in BODY else 1.2, 3: 4}[d["severity"]] for d in bad if d["kind"] != "artificiel" or d["severity"] == 3) - 4 * (not r["matches"]) - 3 * len(tech)
     if photo:
         s -= max(0, 7 - r["realism"]) * .6
     return round(max(0, min(10, s)), 1)

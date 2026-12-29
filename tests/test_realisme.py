@@ -339,6 +339,8 @@ def test_note_severe_sur_un_defaut_majeur():
     r = {"defects": [], "matches": True, "realism": 8}
     grave = {**r, "defects": [{"kind": "mains", "severity": 3}]}
     assert controle.score(r) == 10 and controle.score(grave) < controle.PASS and controle.score({**r, "matches": False}) < controle.PASS
+    # Cas réel : un tricératops à deux têtes, décrit par Gemma 4 comme « corps fusionnés » et « six au lieu de cinq ».
+    assert controle.score({**r, "defects": [{"kind": "sujet", "severity": 2}, {"kind": "anatomie", "severity": 2}]}) < controle.PASS
     dessin = {**r, "realism": 0, "defects": [{"kind": "artificiel", "severity": 3}]}
     assert controle.score(dessin, photo=False) == 10 and controle.score(dessin) < 5
 

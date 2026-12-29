@@ -17,7 +17,18 @@
 
 - Première vidéo complète sur ce même PC (29 décembre 2026) : « La fin des dinosaures », 28,6 s, 1080 × 1920, 25 min 6 s en tout. Scénario 50 s, voix 110 s, images 16 à 22 s chacune, plans animés 6 min par morceau (3 morceaux pour 2 plans), musique 16,5 s, montage et export 33,7 s. Jusqu'à 11,8 Go de mémoire graphique. Défauts constatés : matériel de tournage dessiné dans les images, corrigé en 0.1.3 ; faute de genre dans la voix (« une astéroïde ») avec le ton « grave », traitée en 0.1.4 par une relecture plus stricte et un ton neutre pour les documentaires.
 
+- Moteur de réalisme 0.2.0, avec les vrais modèles mais sur processeur (29 décembre 2026) :
+  - Contrôle des images par Gemma 4 sur quatre images : repère une peau trop lisse, un membre fusionné et des frettes de travers. Un tricératops à deux têtes, fabriqué pour l'essai, n'était pas vu en comparant deux images ; il l'est depuis que le modèle décrit chaque corps d'un bout à l'autre, mais comme « corps fusionnés ».
+  - VoxCPM2 : tons « grave » et « mystérieux » enregistrés une fois, ressemblance de 0,72 et 0,82 avec la voix de départ, huit phrases relues sans faute. Trois phrases lues d'une traite et séparées correctement.
+  - RelayVSR ×2 et RIFE : 33 images traitées en 90,6 s et 3 s sur processeur.
+  - Carte louée : envoi, calcul et retour avec un vrai ComfyUI protégé par mot de passe, sur la même machine. Sans mot de passe, tout est refusé.
+- Reprises, replis, mixage, rapport et bibliothèque : tests automatiques avec des générateurs de remplacement.
+
 ## Pas encore vérifié
+
+- Moteur de réalisme sur la RTX 3060 : durée et mémoire de RelayVSR, RIFE et du contrôle, vidéo complète.
+- InfiniteTalk, MOSS-Image et Wan 2.2 14B complet avec leurs vrais poids : ComfyUI accepte leurs recettes, sans plus.
+- Machine louée chez un hébergeur.
 
 - Qwen3-TTS avec ses vrais poids.
 - Scénarios de plusieurs minutes.
@@ -26,8 +37,10 @@
 
 ## Limites connues
 
+- Le contrôle par l'IA laisse passer certains défauts et en signale parfois de faux : il réduit les ratés, il ne remplace pas l'œil.
+- Une RTX 3060 ne donne pas une vidéo impossible à distinguer d'un tournage sur tous les plans : foules, mains en gros plan et gestes rapides restent les plus fragiles.
 - La relecture automatique repère les mots faux et les fautes de genre, pas l'accent ni le manque de naturel : il faut écouter.
-- Wan 2.2 14B calcule en 832 × 480 : les plans vidéo sont agrandis à l'export. L'export 4K est aussi un agrandissement.
+- Wan 2.2 14B calcule en 832 × 480 : les plans vidéo sont doublés par RelayVSR, puis agrandis à l'export. L'export 4K est aussi un agrandissement.
 - Pendant les plans vidéo, la mémoire vive libre est descendue à 0,9 Go sur 32 : il faut fermer les gros logiciels avant de générer.
 - Les voix légères n'ont ni émotion ni clonage.
 - La vérification des faits repose sur Wikipédia : une relecture humaine reste nécessaire.
