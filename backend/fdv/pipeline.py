@@ -19,7 +19,7 @@ from .jobs import UserError, handler
 
 BRIEF = {"prompt": "", "mode": "ia", "source_text": "", "duration": 60, "type": "documentaire-histoire", "style": "photorealiste", "voice": "homme-documentaire",
          "speed": 1.0, "pitch": 0.0, "format": "9:16", "quality": "equilibre", "subtitles": "mobile", "research": True, "review": True, "grade": "cinema", "grain": False,
-         "vignette": False, "title_card": True, "outro": "", "music": "ia", "music_volume": .5, "ambience_volume": .35}
+         "vignette": False, "title_card": True, "outro": "", "music": "ia", "music_volume": .4, "ambience_volume": .35}
 QUALITIES = {"rapide": ("Rapide", "Images animées par des mouvements de caméra"),
              "equilibre": ("Équilibré", "Un plan sur trois est une vraie vidéo IA"),
              "cinema": ("Cinéma", "Tous les plans sont de vraies vidéos IA")}

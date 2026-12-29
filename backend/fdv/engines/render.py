@@ -225,8 +225,9 @@ def render(doc, folder: Path, out: Path, ctx, *, size, codec="h264", subs=None, 
         vf.insert(-1, "fade=t=in:st=0:d=0.5")
     music = (work / "musique.wav").exists()
     mv = float(b.get("music_volume", .5))
-    fa = ("[1:a]asplit=2[v][cle];[3:a]volume=%.3f,afade=t=in:d=1.5,afade=t=out:st=%.3f:d=2.5[m];"
-          "[m][cle]sidechaincompress=threshold=0.02:ratio=6:attack=60:release=700[md];[v][2:a][md]amix=inputs=3:normalize=0:duration=first[x]"
+    # La musique est d'abord égalisée : sans cela, un crescendo passe par-dessus une phrase courte.
+    fa = ("[1:a]asplit=2[v][cle];[3:a]loudnorm=I=-16:LRA=6:TP=-3,aresample=48000,volume=%.3f,afade=t=in:d=1.5,afade=t=out:st=%.3f:d=2.5[m];"
+          "[m][cle]sidechaincompress=threshold=0.015:ratio=9:attack=30:release=1600[md];[v][2:a][md]amix=inputs=3:normalize=0:duration=first[x]"
           % (mv, max(0, total - 2.6)) if music else "[1:a][2:a]amix=inputs=2:normalize=0:duration=first[x]")
     # loudnorm produit des valeurs invalides sur un silence total (vidéo muette)
     fa += ";[x]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[son]" if audible else ";[x]anull[son]"

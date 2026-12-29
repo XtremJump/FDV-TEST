@@ -159,6 +159,7 @@ Durée totale : {total} secondes. Format d'image : {brief['format']}.
 {src}
 
 Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière conclut. Les durées (seconds) font {total} au total.
+« title » : un vrai titre de film, 2 à 6 mots, évocateur, sans le type de vidéo (« documentaire », « immersif »…) et sans recopier la demande.
 « look » : identité visuelle commune en anglais (palette, lumière, texture), sans sujet précis ni matériel de tournage, 20 mots maximum.
 « music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
 « characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, visage, cheveux, tenue). Liste vide sinon.
