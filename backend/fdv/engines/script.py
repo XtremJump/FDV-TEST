@@ -173,8 +173,11 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
 
 Écris {count} plans pour la partie « {ch['title']} » ({ch['summary']}){f', volet {b + 1} sur {batches}' if batches > 1 else ''}.
 Total de narration : environ {words} mots, soit {max(4, words // count)} mots par plan{', sauf si le genre demande peu de paroles' if brief['type'] in ('musical', 'film') else ''}.
-« motion » : ce qui bouge dans l'image, en anglais, un seul mouvement simple. « sfx » : bruitage en anglais ou vide.
+« motion » : ce qui bouge dans l'image, en anglais, un seul mouvement simple. « light » : la lumière, en anglais. « sfx » : bruitage en anglais ou vide.
 « nature » : « fait » si la narration affirme quelque chose d'attesté par une source (donne alors son identifiant dans sources), « reconstitution » si la scène est imaginée d'après l'époque, « fiction » sinon.
+« emotion » : le ton du narrateur, pas ce que ressentent les personnages. Dans un documentaire ou un reportage : le plus souvent « neutre », parfois « grave », « mysterieux » ou « emerveille ». Garde le même ton sur plusieurs plans.
+« ambience » : le fond sonore réel du lieu montré ({', '.join(f'{k} = {v}' for k, v in AMBIENCES.items())}). « aucune » si rien ne convient.
+« visual » : une seule scène continue, jamais d'écran partagé ni de montage de plusieurs images.
 « transition » mène au plan suivant : le plus souvent « coupe », « fondu » entre deux idées, « noir » en fin de partie. Varie les cadrages et les mouvements."""
             res = llm.ask_json(system, ask, _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
             got = sum(len(s["narration"].split()) for s in res)

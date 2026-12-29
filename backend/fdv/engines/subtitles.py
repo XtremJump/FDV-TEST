@@ -1,4 +1,6 @@
 """Sous-titres calés sur la voix : ASS (incrustés) et SRT (fichier à part)."""
+import re
+
 from .voice.textfr import normalize
 
 STYLES = {"aucun": "Aucun", "classique": "Classique", "mobile": "Mobile, mot à mot", "impact": "Impact, un mot en couleur"}
@@ -13,6 +15,8 @@ def words_of(line, offset):
             out[-1] += "\u00a0" + w
         elif out and out[-1].endswith("«"):
             out[-1] += "\u00a0" + w
+        elif out and re.fullmatch(r"\d{3}\D*", w) and re.search(r"(^|\D)\d{1,3}(\u00a0\d{3})*$", out[-1]):
+            out[-1] += "\u00a0" + w   # « 170 000 » est un seul nombre
         else:
             out.append(w)
     cost = [len(normalize(w)) + 1.6 + (2.5 if w[-1] in ",;:" else 0) for w in out]

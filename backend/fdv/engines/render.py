@@ -244,7 +244,7 @@ def render(doc, folder: Path, out: Path, ctx, *, size, codec="h264", subs=None, 
     cmd = ["-f", "concat", "-safe", "0", "-i", "liste.txt", "-i", "voix.wav", "-i", "ambiances.wav", *(["-i", "musique.wav"] if music else []),
            "-filter_complex", f"[0:v]{','.join(vf)}[image];{fa}", "-map", "[image]", "-map", "[son]", *enc, *TAG, "-r", FPS, "-frames:v", sum(x["frames"] for x in lay),
            "-c:a", "aac", "-b:a", "256k" if not draft else "128k", "-movflags", "+faststart", "-metadata", f"title={doc['script']['title']}",
-           "-metadata", "comment=Images et voix de synthèse créées par IA avec FDV Studio", tmp.resolve()]
+           "-metadata", f"comment={_credit(scenes, doc)}", tmp.resolve()]
     _run_progress(cmd, work, total, lambda f: ctx.progress(.7 + .29 * f), ctx.check)
     tmp.replace(out)
     srt = subtitles.srt(lines)
@@ -253,6 +253,21 @@ def render(doc, folder: Path, out: Path, ctx, *, size, codec="h264", subs=None, 
     shutil.rmtree(work, ignore_errors=True)
     _clean(cache, {p.name for p in pieces + shots})
     return {"duration": total, "size": size}
+
+
+def _credit(scenes, doc) -> str:
+    """Dit dans le fichier ce qui vient vraiment de l'IA : une image importée n'est pas annoncée comme générée."""
+    ai = []
+    for s in scenes:
+        a = s["assets"]
+        m = a.get("clip") if a.get("clip") and s["motion"] != "image" else a.get("image")
+        if m and m.get("origin") == "ia" and "images" not in ai:
+            ai.insert(0, "images")
+        if (a.get("voice") or {}).get("file") and "voix" not in ai:
+            ai.append("voix")
+    if (doc.get("music") or {}).get("origin") == "ia":
+        ai.append("musique")
+    return "Monté avec FDV Studio" + (f". Créé par IA : {', '.join(ai)}" if ai else "")
 
 
 def _clean(cache, keep, limit=6 * 2 ** 30):

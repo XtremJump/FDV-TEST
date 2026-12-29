@@ -100,7 +100,7 @@ class Narrator:
             sig = hashlib.sha1(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:16]
             wav, meta = folder / f"{sig}.wav", folder / f"{sig}.json"
             if wav.exists() and meta.exists():
-                return json.loads(meta.read_text("utf-8"))
+                return {**json.loads(meta.read_text("utf-8")), "text": text}   # même son, mais écriture à jour
             folder.mkdir(parents=True, exist_ok=True)
             try:
                 m = self._takes(e, v, spoken, how, take, wav, speed, pitch)

@@ -129,3 +129,10 @@ def test_trois_essais_puis_choix(moteurs):
     assert voices.ref_path(vid).read_bytes() == voices.candidate(vid, 2).read_bytes()
     Narrator().line(voices.ref_path(vid).parent, "Il était une fois.", vid)
     assert moteurs.demandes()[-1]["ref"] == str(voices.ref_path(vid))
+
+
+def test_nouvelle_ecriture_meme_son(moteurs, maison):
+    n = Narrator()
+    a = n.line(maison / "v", "En 1995, tout change.", "homme-documentaire")
+    b = n.line(maison / "v", "En mille neuf cent quatre-vingt-quinze, tout change.", "homme-documentaire")
+    assert a["file"] == b["file"] and b["text"].startswith("En mille")

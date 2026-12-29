@@ -93,3 +93,20 @@ def test_texte_de_l_utilisateur_garde_mot_pour_mot():
 def test_sous_titres_dans_la_duree():
     a = subtitles.ass([(0.5, {"text": "Bonjour à tous les amis", "start": 0.0, "end": 1.5})], "mobile", 1080, 1920, title=("T", 0, 2), outro=None, total=3)
     assert "PlayResY: 1920" in a and a.count("Dialogue:") >= 2
+
+
+def test_un_nombre_reste_entier_dans_les_sous_titres():
+    mots = [w[0] for w in subtitles.words_of({"text": "Tu arrives à 170 000 kilomètres, puis 1 250 000 ! En 2019 300 personnes.", "start": 0, "end": 4}, 0)]
+    assert "170\u00a0000" in mots and "1\u00a0250\u00a0000\u00a0!" in mots and "2019" in mots and "300" in mots
+
+
+def test_mention_ia_seulement_si_vrai(moteurs):
+    pid = projet()
+    images(pid)
+    d = db.get_project(pid)["doc"]
+    assert "IA" not in render._credit(d["scenes"], d)
+    lancer("voices", pid)
+    d = db.get_project(pid)["doc"]
+    assert render._credit(d["scenes"], d).endswith("Créé par IA : voix")
+    d["scenes"][0]["assets"]["image"]["origin"] = "ia"
+    assert render._credit(d["scenes"], d).endswith("Créé par IA : images, voix")

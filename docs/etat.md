@@ -9,11 +9,15 @@
 - Les six recettes ComfyUI (images, personnages, deux vidéos, musique, bruitages) sont acceptées par ComfyUI 0.50.0. Elles n'ont pas été exécutées avec les vrais modèles.
 - Interface : actions principales essayées dans Chromium.
 
+- VoxCPM2 avec ses vrais poids, sur processeur : cinq textes documentaires français, 3,8 % de mots mal compris à la réécoute par Whisper, ressemblance de 0,81 en moyenne et 0,59 au minimum. Environ 5 secondes de calcul par seconde de voix sans carte graphique.
+- Scénario : Gemma 4 12B (serveur compatible OpenAI, sur processeur) écrit un documentaire de 30 secondes à partir de cinq articles de Wikipédia.
+- Installateur, démarrage, mise à jour et installation du moteur VoxCPM2 sur Windows (machines de GitHub, sans carte NVIDIA).
+
 ## Pas encore vérifié
 
-- VoxCPM2 sur la RTX 3060 : vitesse, mémoire et qualité du français. L'interface affiche « Non validé » tant que la mesure n'a pas été faite sur l'ordinateur.
+- VoxCPM2 sur la RTX 3060 : vitesse et mémoire. L'interface affiche « Non validé » tant que la mesure n'a pas été faite sur l'ordinateur.
 - Qwen3-TTS avec ses vrais poids.
-- Qualité du scénario écrit par Gemma 4, recherche Wikipédia.
+- Gemma 4 par Ollama sous Windows, et les scénarios de plusieurs minutes.
 - Images, vidéos, musique et bruitages générés avec les vrais modèles.
 - Encodage par la carte graphique (NVENC).
 
