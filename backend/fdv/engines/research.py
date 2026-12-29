@@ -1,5 +1,6 @@
 """Recherche documentaire sur Wikipédia (gratuit, sans compte). Les textes servent de sources au scénario."""
 import re
+import time
 
 import httpx
 
@@ -12,7 +13,11 @@ def _score(par, words):
 
 
 def _call(c, lang, **p):
-    r = c.get(f"https://{lang}.wikipedia.org/w/api.php", params={"format": "json", "formatversion": 2, **p})
+    for wait in (2, 5, 12, 0):
+        r = c.get(f"https://{lang}.wikipedia.org/w/api.php", params={"format": "json", "formatversion": 2, **p})
+        if r.status_code not in (429, 503) or not wait:
+            break
+        time.sleep(min(20, float(r.headers["retry-after"]) if r.headers.get("retry-after", "").isdigit() else wait))   # Wikipédia demande de ralentir
     r.raise_for_status()
     return r.json()
 

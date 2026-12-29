@@ -8,6 +8,7 @@ import time
 import numpy as np
 import soundfile as sf
 
+sys.stdin.reconfigure(encoding="utf-8")   # Windows lirait sinon en cp1252
 mode, _, at = os.environ.get("FAUX_MODE", "ok").partition(":")
 say = lambda **k: print(json.dumps(k), flush=True)
 if mode == "muet":
