@@ -38,7 +38,7 @@
 ## Limites connues
 
 - Le contrôle par l'IA laisse passer certains défauts et en signale parfois de faux : il réduit les ratés, il ne remplace pas l'œil.
-- Une RTX 3060 ne donne pas une vidéo impossible à distinguer d'un tournage sur tous les plans : foules, mains en gros plan et gestes rapides restent les plus fragiles.
+- Une RTX 3060 ne donne pas une vidéo impossible à distinguer d'un tournage sur tous les plans.
 - La relecture automatique repère les mots faux et les fautes de genre, pas l'accent ni le manque de naturel : il faut écouter.
 - Wan 2.2 14B calcule en 832 × 480 : les plans vidéo sont doublés par RelayVSR, puis agrandis à l'export. L'export 4K est aussi un agrandissement.
 - Pendant les plans vidéo, la mémoire vive libre est descendue à 0,9 Go sur 32 : il faut fermer les gros logiciels avant de générer.

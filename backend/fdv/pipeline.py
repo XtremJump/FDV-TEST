@@ -326,7 +326,7 @@ def do_clips(ctx, pid, sids, force=False):
             continue
         todo.append(sid)
     turns, base = (1 + extra if see else 1), int(time.time()) % 90000 + 10 if force else 0
-    ready, best = [], {}
+    best = {}
     left = list(todo)
     for turn in range(turns):
         a, b = lo + (hi - lo) * .85 * turn / turns, lo + (hi - lo) * .85 * (turn + 1) / turns
@@ -420,6 +420,8 @@ def _keep_clip(ctx, pid, sid, t, force):
                     r = comfy.polish(f, c["fps"], out, ctx)
                 except UserError as e:
                     warn(pid, f"Finition des plans animés impossible, ils gardent leur netteté d'origine : {e}")
+                    break
+                if r is None:
                     break
                 db.log_generation(pid, sid, "finition", r["engine"], r["seconds"], r["vram_mb"])
             done.append(out)

@@ -327,7 +327,10 @@ def can_polish() -> bool:
 
 def polish(src, fps, dest, ctx=None):
     """Affine un plan animé avec ce qui est installé. Renvoie None s'il n'y a rien à faire."""
-    relay, rife = ready("relayvsr")[0], ready("rife")[0] and fps < 30
+    from .render import probe
+    p = probe(src)
+    # Déjà en 720p, le plan n'a pas besoin d'être doublé, et 2560 × 1440 saturerait la mémoire vive.
+    relay, rife = ready("relayvsr")[0] and min(p["width"] or 0, p["height"] or 0) < 700, ready("rife")[0] and fps < 30
     if not relay and not rife:
         return None
     _claim(ctx)
