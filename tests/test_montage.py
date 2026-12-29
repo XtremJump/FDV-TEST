@@ -130,3 +130,17 @@ def test_fautes_de_genre_entendues():
     for ecrit, entendu in [("Il a fait paver les rues", "Il a fait pavé les rues"), ("Seuls les oiseaux survivent", "Seul les oiseaux survit"), ("cet animal", "cette animal")]:
         assert not slips(ecrit, entendu)
     assert error_rate("Regarder les niches aux mammifères", "Regardez les niches au mammifère") == 0
+
+
+def test_memoire_vive_menagee(monkeypatch):
+    from types import SimpleNamespace
+    from fdv import config
+    from fdv.engines import comfy
+    ram = lambda go: monkeypatch.setattr(comfy.psutil, "virtual_memory", lambda: SimpleNamespace(total=go * 2 ** 30))
+    ram(32)
+    assert comfy._options() == ["--cache-none"]
+    config.save({"comfy_args": "--cache-lru 2"})
+    assert comfy._options() == ["--cache-lru", "2"]
+    ram(64)
+    config.save({"comfy_args": ""})
+    assert comfy._options() == []

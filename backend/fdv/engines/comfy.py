@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
+import psutil
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
@@ -42,6 +43,15 @@ def alive() -> bool:
         return False
 
 
+def _options() -> list[str]:
+    """Options de ComfyUI. Jusqu'à 48 Go de mémoire vive, rien n'est gardé entre les étapes : les deux modèles de Wan 2.2
+    saturent sinon 32 Go (0,1 à 0,9 Go libres mesurés, 5,2 Go avec --cache-none, même temps de calcul)."""
+    own = config.load()["comfy_args"].split()
+    if psutil.virtual_memory().total < 48 * 2 ** 30 and not any(a.startswith(("--cache", "--highvram")) for a in own):
+        own.append("--cache-none")
+    return own
+
+
 def start(check=None):
     global _proc
     if alive():
@@ -62,7 +72,7 @@ def start(check=None):
             "--preview-method", "none", "--extra-model-paths-config", str(conf)]
     if not hardware.gpu():
         args.append("--cpu")
-    args += config.load()["comfy_args"].split()
+    args += _options()
     config.LOGS.mkdir(parents=True, exist_ok=True)
     with open(config.LOGS / "comfyui.log", "w", encoding="utf-8") as log:
         _proc = subprocess.Popen(args, cwd=folder(), stdout=log, stderr=subprocess.STDOUT, **config.NO_WINDOW)
