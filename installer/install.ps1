@@ -1,6 +1,8 @@
 ﻿# Installe ou répare FDV Studio dans le dossier qui contient ce script. Relançable sans risque.
 # -SansRaccourci : ne crée pas les raccourcis. -Dossier : dossier du logiciel (par défaut, le parent de ce script).
 param([string]$Dossier = (Split-Path -Parent $PSScriptRoot), [switch]$SansRaccourci)
+# Lancé depuis PowerShell 7, Windows PowerShell hérite de modules qui ne sont pas les siens.
+if ($PSVersionTable.PSVersion.Major -lt 6) { $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') }
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # sinon Invoke-WebRequest est très lent
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -10,7 +12,7 @@ $UvVersion = '0.9.18'
 function Etape($t) { Write-Host "`n$t" -ForegroundColor Yellow }
 function Lancer {
     # Les programmes écrivent leur progression sur la sortie d'erreur : seul le code de retour compte.
-    $exe, $reste = $args
+    $exe = $args[0]; $reste = @($args | Select-Object -Skip 1)
     $avant = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     & $exe @reste
     $code = $LASTEXITCODE; $ErrorActionPreference = $avant
@@ -36,7 +38,8 @@ try {
     if (-not (Test-Path $uv)) {
         $zip = Join-Path $env:TEMP 'fdv-uv.zip'; $tmp = Join-Path $env:TEMP 'fdv-uv'
         Invoke-WebRequest "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip -UseBasicParsing
-        Expand-Archive $zip $tmp -Force
+        New-Item -ItemType Directory -Force $tmp | Out-Null
+        Lancer "$env:SystemRoot\System32\tar.exe" -xf $zip -C $tmp
         Copy-Item (Get-ChildItem $tmp -Recurse -Filter uv.exe | Select-Object -First 1).FullName $uv
         Remove-Item $zip, $tmp -Recurse -Force
     }

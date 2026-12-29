@@ -1,5 +1,7 @@
 ﻿# Met FDV Studio à jour depuis GitHub. Les projets, les voix et les modèles ne sont pas touchés.
 param([Parameter(Mandatory)][string]$Dossier, [int]$Attendre = 0)
+# Lancé depuis PowerShell 7, Windows PowerShell hérite de modules qui ne sont pas les siens.
+if ($PSVersionTable.PSVersion.Major -lt 6) { $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') }
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -10,7 +12,9 @@ try {
     if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
     New-Item -ItemType Directory $tmp | Out-Null
     Invoke-WebRequest 'https://codeload.github.com/XtremJump/FDV-TEST/zip/HEAD' -OutFile "$tmp\maj.zip" -UseBasicParsing
-    Expand-Archive "$tmp\maj.zip" "$tmp\neuf"
+    New-Item -ItemType Directory "$tmp\neuf" | Out-Null
+    & "$env:SystemRoot\System32\tar.exe" -xf "$tmp\maj.zip" -C "$tmp\neuf"
+    if ($LASTEXITCODE -ne 0) { throw 'Archive illisible.' }
     $neuf = (Get-ChildItem "$tmp\neuf" -Directory | Select-Object -First 1).FullName
     foreach ($f in 'VERSION', 'backend\fdv\web\index.html', 'installer\install.ps1') { if (-not (Test-Path (Join-Path $neuf $f))) { throw "Archive incomplète : $f" } }
     if ($Attendre -and (Get-Process -Id $Attendre -ErrorAction SilentlyContinue)) {

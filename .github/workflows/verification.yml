@@ -58,6 +58,13 @@ jobs:
           (Invoke-WebRequest http://127.0.0.1:7865/ -UseBasicParsing).StatusCode
           (Invoke-RestMethod http://127.0.0.1:7865/api/engines).components | Format-Table id, installed
           Stop-Process $p
+      - name: Mettre à jour par-dessus l'installation
+        shell: pwsh
+        run: |
+          $d = "$env:LOCALAPPDATA\Programs\FDVStudio"
+          powershell -NoProfile -ExecutionPolicy Bypass -File installer\mettre-a-jour.ps1 -Dossier $d
+          if ($LASTEXITCODE) { exit 1 }
+          if (Test-Path "$d\backend.ancien") { throw 'Ancienne version non nettoyée' }
       - uses: actions/upload-artifact@v4
         with: { name: FDV-Studio-Installation, path: sortie/*.exe }
   moteur-voxcpm-windows:
