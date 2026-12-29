@@ -528,7 +528,7 @@ def test_resultat_ecrit_apres_le_signal_de_fin(monkeypatch, tmp_path):
 def test_lieu_et_nombre_de_sujets_compares_dans_le_code(monkeypatch):
     vu = {"trees": "", "ground": "", "walls": "", "climate": "savane", "second": "desert", "people": 4}
     monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: dict(vu))
-    neuf = lambda: {"defects": [], "matches": True, "realism": 8, "fix": ""}
+    neuf = lambda: {"defects": [], "matches": True, "realism": 8, "fix": "", "subjects": [{}] * 4}
     note = lambda r: controle.score(r, strict=True)
     r = neuf()
     controle._place(r, "", ["tempere"], 0)
@@ -536,6 +536,9 @@ def test_lieu_et_nombre_de_sujets_compares_dans_le_code(monkeypatch):
     r = neuf()
     controle._place(r, "", ["savane"], 3)
     assert "4 au lieu de 3" in controle.words(r) and note(r) < controle.PASS and r["fix"].startswith("exactly 3")
+    r = {**neuf(), "subjects": [{}] * 3}
+    controle._place(r, "", ["savane"], 3)            # un des deux comptes est juste : le doute profite à l'image
+    assert note(r) == 10
     vu["people"] = 2
     r = neuf()
     controle._place(r, "", [], 1)                    # une silhouette de trop derrière un sujet seul : sans gravité
@@ -544,18 +547,27 @@ def test_lieu_et_nombre_de_sujets_compares_dans_le_code(monkeypatch):
     assert note(mains) < controle.PASS <= controle.score(mains)
 
 
-@pytest.mark.parametrize("vrai", (True, False))
-def test_defaut_retenu_seulement_apres_un_second_avis(monkeypatch, maison, vrai):
-    """Cas réels : un liquide qui tombe du ciel doit être refusé, une fumée qui bouge ne doit pas l'être."""
-    def rep(system, user, schema, **k):
-        if "innocent" in schema["properties"]:
-            return {"evidence": "", "innocent": "", "real": vrai}
-        return {"seen": "", "ordinary": [], "pours": "a stream of liquid from the sky" if vrai else "no", "defects": [] if vrai else [{"kind": "fusion", "detail": "la fumée change", "severity": 3}], "alive": False}
-    monkeypatch.setattr(controle.llm, "ask_json", rep)
+def test_plan_anime_juge_sur_des_defauts_surs(monkeypatch, maison):
+    """Cas réels de la RTX 3060 : liquide tombant du ciel et passant en jean refusés, fumée qui bouge et visage vu une seule fois acceptés."""
     f = maison / "p.mp4"
     audio.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=16", "-t", 5, "-pix_fmt", "yuv420p", f])
-    r = controle.review_clip(f, "a bowl", until=4)
-    assert (r["score"] < pipeline.KEEP_CLIP) == vrai and (r["score"] >= controle.PASS) != vrai
+
+    def juge(lectures, wanted="a bowl", vrai=False):
+        reps = iter(lectures)
+
+        def rep(system, user, schema, **k):
+            if "innocent" in schema["properties"]:
+                return {"evidence": "", "innocent": "someone off camera", "real": vrai}
+            return {"seen": "", "ordinary": [], "pours": "no", "defects": [], "alive": False, "newcomer": "no", "newcomer_fits": True} | next(reps)
+        monkeypatch.setattr(controle.llm, "ask_json", rep)
+        return controle.review_clip(f, wanted, until=4)["score"]
+    jet = {"pours": "a stream of liquid from the sky"}
+    assert juge([jet, jet]) < pipeline.KEEP_CLIP                                  # sans excuse possible
+    assert juge([jet, jet], "Rain falls on a bowl") >= controle.PASS              # voulu par la scène
+    assert juge([jet, {}]) >= controle.PASS and juge([jet, {}], vrai=True) < pipeline.KEEP_CLIP
+    assert pipeline.KEEP_CLIP <= juge([{}, {"newcomer": "man in jeans", "newcomer_fits": False}]) < controle.PASS
+    assert juge([{"newcomer": "man in a wool cloak"}, {}]) == 10
+    assert juge([{"defects": [{"kind": "identite", "detail": "", "severity": 3}]}, {}]) >= controle.PASS
 
 
 def test_gens_qui_marchent_jamais_figes(usine, monkeypatch):

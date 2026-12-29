@@ -137,11 +137,13 @@ _PLACE = """You are a geographer and botanist. Look only at the plants, soil and
 def _place(r, view, climates, asked, check=None):
     """Le lieu et le nombre de sujets sont regardés à part, sans dire au modèle ce qu'on attend : sinon il répond ce qu'on espère. La comparaison est faite ici."""
     from .script import I, S, _enum, _obj
-    p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(CLIMATES), second=_enum(CLIMATES), people=I), temperature=.1, check=check, images=[view])
+    zones = [k for k in CLIMATES if k not in ("espace", "mer") or k in climates]      # sinon un village poussiéreux devient « espace »
+    p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(zones), second=_enum(zones), people=I), temperature=.1, check=check, images=[view])
     if climates and "invisible" != p["climate"] and not {p["climate"], p["second"]} & set(climates):
         r["defects"].append({"kind": "lieu", "where": "", "detail": f"paysage de type {p['climate']}", "severity": 2})
         r["fix"] = ". ".join(x for x in (CLIMATES[climates[0]].split(": ", 1)[-1], r["fix"].strip()) if x)
-    if 0 < asked <= 8 and p["people"] != asked:
+    # Les deux comptes doivent être faux : chacun se trompe parfois seul. Un objet demandé (« one bowl ») n'est pas une personne.
+    if 0 < asked <= 8 and p["people"] != asked and len(r.get("subjects", [])) not in (0, asked):
         r["defects"] = [d for d in r["defects"] if d["kind"] != "sujet"]
         # Un figurant de trop autour d'un sujet seul gêne peu ; trois guerriers devenus quatre contredisent la narration.
         r["defects"].append({"kind": "sujet", "where": "", "detail": f"{p['people']} au lieu de {asked}", "severity": 3 if asked > 1 or not p["people"] else 1})
@@ -194,7 +196,7 @@ def review_image(src, wanted, *, avoid=(), refs=(), climates=(), photo=True, che
         ref = [_shot(r, t, f"r{k}", side=640) for k, r in enumerate(list(refs)[:2])]
         ask = (f"Picture 1 is the whole picture. Pictures 2 and 3 are enlarged halves of the SAME picture, to inspect details: they are not extra subjects.\n"
                + (f"The last {len(ref)} picture(s) are references: the same character or place must be recognisable in picture 1. Report a clear difference as continuite.\n" if ref else "")
-               + f"\nRequested picture:\n{wanted}\n" + (f"\nTypical mistakes for this topic: {'; '.join(avoid)}\n" if avoid else "") + "\n" + _GUIDE + '\n7. "asked": number of people or animals that the request states explicitly for the main group, 0 if it gives no exact number.')
+               + f"\nRequested picture:\n{wanted}\n" + (f"\nTypical mistakes for this topic: {'; '.join(avoid)}\n" if avoid else "") + "\n" + _GUIDE + '\n7. "asked": number of PEOPLE OR ANIMALS that the request states explicitly for the main group, 0 if it gives no exact number. Objects never count: one bowl = 0.')
         r = _ask(ask, views + ref, check, {"asked": I})
         if not photo:
             r["defects"] = [d for d in r["defects"] if d["kind"] not in PHOTO_ONLY]
@@ -227,7 +229,7 @@ Then "best": the number (1 to {len(files)}) of the one a demanding director woul
 
 
 MOVES = {"apparition": "Quelque chose apparaît ou tombe de nulle part", "physique": "Un objet bouge tout seul ou contre la physique", "fusion": "Un corps ou un objet fond, se divise ou se déforme",
-         "identite": "Une personne change de visage ou de vêtements", "epoque": "Anachronisme", "artificiel": "Rendu artificiel"}
+         "identite": "Une personne change de visage ou de vêtements", "epoque": "Anachronisme"}
 FATAL = {"apparition", "physique", "fusion"}         # aucune allure générale ne les rachète
 
 _CLIP = """These {n} pictures are successive instants of ONE continuous shot, in order. Requested shot:
@@ -238,8 +240,18 @@ Work in this order.
 2. "ordinary": every difference that is ordinary in a real film: the camera moves, turns or gets closer, so everything shifts, grows or leaves the frame; people and animals walk, turn, blink; smoke, fire, water, dust, clouds, hair, cloth and light change shape; motion blur.
 3. "pours": is there a stream of liquid, sand or matter that starts in empty air, or an object that enters without anyone carrying it? Say what and where, or "no".
 4. "defects": only what is impossible in a real film and is NOT in your "ordinary" list. kind: apparition = matter or object coming from nowhere, physique = object that moves, tips or floats by itself, fusion = body or solid object that melts, splits, or gains or loses a limb,
- identite = the same person gets another face or other clothes, epoque = object from the wrong period, artificiel = turns into CGI or a painting. severity: 3 = any viewer would notice at once, 2 = on a second look, 1 = minor. "detail" in French, one short phrase. Empty list if nothing is wrong.
-5. "alive": are people or animals visible in the shot?"""
+ identite = the same person gets another face or other clothes, epoque = object or clothes from the wrong period. severity: 3 = any viewer would notice at once, 2 = on a second look, 1 = minor. "detail" in French, one short phrase. Empty list if nothing is wrong.
+5. "alive": are people or animals visible in the shot?
+6. "newcomer": person, animal, vehicle or object that is absent from the first picture and visible in a later one, even at the edge or far away. Describe its clothes or look, or "no".
+7. "newcomer_fits": could it belong to the requested time and place? Modern shirt, trousers or jeans in an ancient scene = false. True if there is no newcomer."""
+
+
+def _no(text) -> bool:
+    return bool(re.match(r"\W*(no|none|non|aucune?|nothing)\b", text, re.I)) or not text.strip()
+
+
+# La matière qui tombe est voulue dans ces scènes : le doute profite alors au plan.
+_FALLS = r"\b(rain\w*|pour\w*|snow\w*|hail|waterfall|fountain|spill\w*|ash(?:es)?|meteor\w*|drip\w*)\b"
 
 
 def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
@@ -253,21 +265,25 @@ def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
     with tempfile.TemporaryDirectory() as t:
         for turn, marks in enumerate(((0, .25, .5, .75, 1), (0, .12, .37, .62, .87))):
             views = [_shot(src, t, f"{turn}{k}", at=end * f, side=768) for k, f in enumerate(marks)]
-            r = llm.ask_json(_SYS, _CLIP.format(n=len(views), wanted=wanted), _obj(seen=S, ordinary=_arr(S, hi=8), pours=S, defects=_arr(_obj(kind=_enum(MOVES), detail=S, severity=I), hi=5), alive={"type": "boolean"}),
+            r = llm.ask_json(_SYS, _CLIP.format(n=len(views), wanted=wanted), _obj(seen=S, ordinary=_arr(S, hi=8), pours=S, defects=_arr(_obj(kind=_enum(MOVES), detail=S, severity=I), hi=5), alive={"type": "boolean"}, newcomer=S, newcomer_fits={"type": "boolean"}),
                              temperature=.1, check=check, images=views)
             seen, alive = seen or r["seen"], alive or r["alive"]
-            if not re.match(r"\W*(no|none|non)\b", r["pours"], re.I) and not any(d["kind"] == "apparition" for d in r["defects"]):
+            if not _no(r["pours"]) and not any(d["kind"] == "apparition" for d in r["defects"]):
                 r["defects"].append({"kind": "apparition", "detail": r["pours"][:120], "severity": 2})
+            if not _no(r["newcomer"]) and not r["newcomer_fits"] and not any(d["kind"] == "epoque" for d in r["defects"]):
+                r["defects"].append({"kind": "epoque", "detail": r["newcomer"][:120], "severity": 3})
             for d in r["defects"]:
                 d["severity"] = min(3, max(1, d["severity"]))
-                if d["kind"] in PHOTO_ONLY and not photo:
-                    continue
                 old = found.get(d["kind"])
-                found[d["kind"]] = {**(d if not old or d["severity"] > old["severity"] else old), "views": (old or {}).get("views") or views}
+                found[d["kind"]] = {**(d if not old or d["severity"] > old["severity"] else old), "views": (old or {}).get("views") or views,
+                                    "times": len({turn, *(old or {}).get("turns", ())}), "turns": {turn, *(old or {}).get("turns", ())}}
         for d in found.values():
-            if d["severity"] >= 2 and not _confirm(d["views"], f"{MOVES[d['kind']]} : {d['detail']}",
+            # Vu aux deux lectures : c'est retenu. Interrogé de nouveau, le modèle invente toujours une excuse (« quelqu'un verse, hors champ »).
+            sure = d["kind"] in FATAL and d["times"] > 1 and not (d["kind"] == "apparition" and re.search(_FALLS, wanted, re.I)) or d["kind"] == "epoque"
+            if d["severity"] >= 2 and not sure and not _confirm(d["views"], f"{MOVES[d['kind']]} : {d['detail']}",
                                                    "The pictures are successive instants of one film shot. A moving camera, walking people, smoke, fire, dust, water, cloth, hair, changing light and motion blur are NORMAL. "
-                                                   "Matter pouring out of empty air, a solid object that changes shape or moves by itself, or a body part that appears or vanishes in full view is NOT normal.", check):
+                                                   "Matter pouring out of empty air, a solid object that changes shape or moves by itself, or a body part that appears or vanishes in full view is NOT normal. "
+                                                   "Judge only what the pictures show: someone off camera, a hidden wire or a special effect are NOT acceptable explanations.", check):
                 d["severity"] = 1
     defects = [{"kind": d["kind"], "where": "", "detail": d["detail"], "severity": d["severity"]} for d in found.values()]
     s = 10 - sum(.4 if d["severity"] == 1 else (6 if d["kind"] in FATAL else 4 if d["severity"] == 3 else 1.5) for d in defects) - 3 * len(tech)
