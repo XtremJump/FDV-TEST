@@ -352,6 +352,9 @@ def do_clips(ctx, pid, sids, force=False):
                 t.update({k: v for k, v in keep(r).items() if k != "fix"})
             else:
                 t["issues"] = " ; ".join(controle.measure_clip(raw))
+            # Gardé tout de suite : on sait pourquoi une prise a été refusée, même si le calcul est interrompu.
+            notes = [{"take": x["take"], "score": x["score"], "issues": x["issues"]} for x in best[sid]]
+            patch_scene(pid, sid, lambda x, notes=notes: x["assets"].update(clip_tries=notes))
             if t["score"] is not None and t["score"] < controle.PASS and turn + 1 < turns:
                 again.append(sid)
         left = again

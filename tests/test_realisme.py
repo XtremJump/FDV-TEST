@@ -168,6 +168,7 @@ def test_plan_rate_deux_fois_remplace_par_l_image(usine):
     assert j["status"] == "done", j["error"]
     a = plans(pid)[0]["assets"]
     assert a["clip"] is None and a["clip_refused"]["score"] == 3
+    assert [t["score"] for t in a["clip_tries"]] == [2, 3] and all("six doigts" in t["issues"] for t in a["clip_tries"])
     assert all(s["assets"]["clip"] for s in plans(pid)[1:]) and usine.finis == usine.plans - 2 * (usine.plans // (n + 1))
     fixed = db.get_project(pid)["doc"]["quality"]["fixed"]
     assert any("remplacé par une image" in x["text"] and x["scene"] == 0 for x in fixed)
