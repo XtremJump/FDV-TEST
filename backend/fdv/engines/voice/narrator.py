@@ -14,7 +14,7 @@ from .textfr import error_rate, normalize, pause_after, sentences, slips
 
 BREATH = 0.12
 MAX_TAKES = 5
-SAME_VOICE = .45       # ressemblance minimale entre un ton et la voix de départ (une autre personne donne moins de .3)
+SAME_VOICE = .6        # ressemblance minimale entre un ton et la voix de départ (mesurée : .72 pour « grave », .82 pour « mysterieux »)
 PARAGRAPH = 420        # au-delà, le modèle perd le fil : on repasse phrase par phrase
 
 
@@ -266,7 +266,7 @@ class Narrator:
             else:
                 gap = want
             follows = k + 1 < len(said) and m.get("next") and m["next"] == self._next_sig(folder, said[k + 1], speed, pitch)
-            t += size + (max(0.0, want - natural(m, folder)) if follows and pause > 1 else 0.0 if follows else gap)
+            t += size + (max(0.0, want * .8 - natural(m, folder)) if follows else gap)      # le modèle enchaîne parfois trop vite : on lui rend une pause humaine
         if not placed:
             return {"lines": [], "seconds": 0.0, "file": None}
         n = max(int(a * audio.SR) + len(x) for a, x in placed)

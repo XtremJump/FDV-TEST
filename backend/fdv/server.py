@@ -53,7 +53,7 @@ def project(pid):
     p["busy"] = jobs.busy_project(pid)
     for s in p["doc"]["scenes"]:
         im = s["assets"].get("image")
-        s["stale_image"] = bool(im and im.get("origin") == "ia" and im.get("sig") != pipeline.image_sig(p["doc"], s))
+        s["stale_image"] = bool(im) and not pipeline.current(pid, im, pipeline.image_sig(p["doc"], s))
         s["sentences"] = sentences(s["narration"])
         lines = (s["assets"].get("voice") or {}).get("lines", [])
         s["stale_voice"] = [(l["text"], l.get("voice")) for l in lines] != pipeline.spoken(p["doc"], s)
@@ -341,6 +341,9 @@ def edit_scene(pid, sid, b: dict = Body()):
             s[k] = v
         if {"visual", "shot", "light", "characters", "place"} & set(b):
             s["fix"] = ""                  # correction prévue pour l'ancienne image
+            for a in ("image", "clip"):
+                if s["assets"].get(a):
+                    s["assets"][a]["edited"] = True
         s["tail"], s["duration"] = min(60, max(0, s["tail"])), min(120, max(1, s["duration"]))
         s["clip_speed"] = min(4, max(.25, s["clip_speed"]))
         if "narration" in b:

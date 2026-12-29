@@ -183,7 +183,9 @@ def keep(r):
 
 
 def current(pid, a, k) -> bool:
-    return bool(a) and (a.get("origin") == "import" or a.get("sig") == k) and (folder(pid) / a["file"]).exists()
+    """Une image ou un plan des versions 0.1 n'a pas la même signature : il reste valable tant que son plan n'est pas modifié."""
+    before = bool(a) and "score" not in a and not a.get("edited")
+    return bool(a) and (a.get("origin") == "import" or before or a.get("sig") == k) and (folder(pid) / a["file"]).exists()
 
 
 def do_images(ctx, pid, sids, force=False, effort=None):
@@ -198,7 +200,7 @@ def do_images(ctx, pid, sids, force=False, effort=None):
         d = doc_of(pid)
         s = db.scene_of(d, sid)
         cur = s["assets"].get("image")
-        if force or not current(pid, cur, image_sig(d, s)) or see and cur.get("origin") == "ia" and not cur.get("checked"):
+        if force or not current(pid, cur, image_sig(d, s)) or see and "tries" in cur and not cur.get("checked"):
             todo.append(sid)
     if todo and references_missing(doc_of(pid), todo):
         warn(pid, "FLUX.2 klein n'est pas installé : les personnages sont décrits par le texte, leur ressemblance peut varier.")

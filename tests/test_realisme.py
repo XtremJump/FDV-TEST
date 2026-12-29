@@ -134,6 +134,32 @@ def test_relancer_ne_refait_rien(usine):
     assert (len(usine.images), usine.plans, usine.finis) == avant
 
 
+def test_projet_d_avant_reste_valable(usine, api):  # noqa: F811
+    pid = prepare("equilibre")
+    lancer("generate", pid, export=False)
+    clefs = ("tries", "checked", "score", "issues", "engine", "talk", "takes")
+
+    def vieillir(d):
+        for s in d["scenes"]:
+            for a in ("image", "clip"):
+                if s["assets"].get(a):
+                    s["assets"][a] = {k: v for k, v in s["assets"][a].items() if k not in clefs} | {"sig": "ancienne"}
+            for k in ("dialogue", "sounds", "place", "fix"):
+                s.pop(k)
+        d["script"].pop("places", None)
+        d.pop("quality")
+    db.edit_project(pid, vieillir)
+    n = len(usine.images), usine.plans
+    assert not any(s["stale_image"] for s in api.get(f"/api/projects/{pid}").json()["doc"]["scenes"])
+    j = lancer("generate", pid)
+    assert j["status"] == "done", j["error"]
+    assert (len(usine.images), usine.plans) == n
+    r = api.patch(f"/api/projects/{pid}/scenes/{plans(pid)[0]['id']}", json={"visual": "Another view"}).json()
+    assert [s["stale_image"] for s in r["doc"]["scenes"]] == [True] + [False] * (len(plans(pid)) - 1)
+    lancer("generate", pid, export=False)
+    assert len(usine.images) == n[0] + 2 and usine.plans > n[1]
+
+
 def test_plan_rate_deux_fois_remplace_par_l_image(usine):
     pid = prepare("cinema")
     n = len(plans(pid))
