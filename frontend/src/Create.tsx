@@ -3,12 +3,13 @@ import { useEffect, useState } from 'react'
 import { api, Brief, Project, useApp } from './api'
 import { TEMPLATES } from './Home'
 import { Check, Field, Select } from './ui'
+import { VoicePicker } from './VoicePicker'
 
 type Ready = Record<string, { ok: boolean; why: string }>
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 300, 600, 900]
 
 export default function Create({ preset }: { preset?: string }) {
-  const { options, voices, go, say } = useApp()
+  const { options, go, say } = useApp()
   const t = TEMPLATES.find(x => x[0] === preset)
   const [b, set] = useState<Brief>({ ...options.brief, ...(t ? { type: t[2], format: t[3], duration: t[4], prompt: t[5], subtitles: t[3] === '9:16' ? 'mobile' : 'classique' } : {}) })
   const [stop, setStop] = useState(true)
@@ -49,7 +50,7 @@ export default function Create({ preset }: { preset?: string }) {
         </section>
         <section>
           <h2>Voix et son</h2>
-          <Field label="Voix"><Select value={b.voice} options={voices} onChange={v => up({ voice: v })} /></Field>
+          <VoicePicker label="Voix" value={b.voice} onChange={v => up({ voice: v })} />
           <Field label="Musique"><Select value={b.music} options={[{ id: 'ia', name: 'Composée par IA' }, { id: 'nappe', name: 'Nappe simple, sans IA' }, { id: 'aucune', name: 'Aucune' }]} onChange={v => up({ music: v })} /></Field>
           <Field label="Sous-titres"><Select value={b.subtitles} options={options.subtitles} onChange={v => up({ subtitles: v })} /></Field>
         </section>
@@ -67,7 +68,7 @@ export default function Create({ preset }: { preset?: string }) {
       {missing.length > 0 && <div className="banner"><div>{missing.map(m => <p key={m}>{m}</p>)}</div><a className="button" href="#moteurs">Installer</a></div>}
       <footer className="launch">
         <div><Check label="M'arrêter après le scénario pour que je le relise" value={stop} onChange={setStop} />
-          <small className="dim">Environ {plans} plans{videos ? `, dont ${videos} en vidéo IA. Compte autour de ${Math.round(videos * 5 * 1.3)} minutes de calcul vidéo sur une RTX 3060, d'après un test publié` : ', animés par des mouvements de caméra'}.</small></div>
+          <small className="dim">Environ {plans} plans{videos ? `, dont ${videos} en vidéo IA. Compte autour de ${videos * 9} minutes de calcul vidéo, d'après une mesure sur RTX 3060 12 Go` : ', animés par des mouvements de caméra'}.</small></div>
         <button className="primary large" disabled={busy || !(own ? b.source_text : b.prompt).trim()} onClick={start}><Sparkles size={18} />Générer</button>
       </footer>
     </div>

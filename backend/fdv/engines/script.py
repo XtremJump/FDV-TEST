@@ -34,10 +34,11 @@ TYPES = {
     "gaming": ("Vidéo gaming", False, "ton de créateur gaming, énergique"),
     "musical": ("Vidéo musicale", False, "clip porté par l'image et la musique ; narration vide ou très rare"),
 }
+# Aucun nom de matériel (caméra, objectif) : le générateur d'images le dessinerait dans la scène.
 STYLES = {
-    "photorealiste": ("Photoréaliste", "photorealistic, natural skin texture, true-to-life materials, shot on full-frame cinema camera, 35mm lens"),
-    "cinema": ("Cinéma", "cinematic film still, anamorphic lens, dramatic motivated lighting, shallow depth of field, subtle film grain"),
-    "documentaire": ("Documentaire nature", "high-end nature documentary footage, telephoto lens, natural light, crisp detail"),
+    "photorealiste": ("Photoréaliste", "photorealistic, natural skin texture, true-to-life materials, realistic light and shadows, fine detail"),
+    "cinema": ("Cinéma", "cinematic film still, dramatic motivated lighting, shallow depth of field, subtle film grain"),
+    "documentaire": ("Documentaire nature", "award-winning wildlife photograph, natural light, softly blurred background, crisp detail"),
     "archive": ("Archive ancienne", "vintage archival photograph, faded tones, film grain, period-accurate"),
     "noir-blanc": ("Noir et blanc", "black and white fine art photography, high contrast, rich shadows"),
     "peinture": ("Peinture à l'huile", "classical oil painting, visible brush strokes, chiaroscuro"),
@@ -45,10 +46,10 @@ STYLES = {
     "bd": ("Bande dessinée", "franco-belgian comic book illustration, clean line art, flat colours"),
     "science-fiction": ("Science-fiction", "epic science fiction film still, volumetric light, intricate production design"),
 }
-CAMERAS = {"fixe": ("Fixe", "static camera, locked-off tripod shot"), "zoom_avant": ("Zoom avant", "slow push in"), "zoom_arriere": ("Zoom arrière", "slow pull back"),
+CAMERAS = {"fixe": ("Fixe", "static shot, fixed framing"), "zoom_avant": ("Zoom avant", "slow push in"), "zoom_arriere": ("Zoom arrière", "slow pull back"),
            "travelling_avant": ("Travelling avant", "smooth dolly forward"), "pano_gauche": ("Panoramique gauche", "slow pan to the left"),
            "pano_droite": ("Panoramique droite", "slow pan to the right"), "haut": ("Montée", "camera slowly tilts up"), "bas": ("Descente", "camera slowly tilts down"),
-           "epaule": ("Caméra à l'épaule", "subtle handheld camera movement"), "aerien": ("Survol aérien", "slow aerial drone flyover")}
+           "epaule": ("Caméra à l'épaule", "subtle handheld camera movement"), "aerien": ("Survol aérien", "slow aerial flyover")}
 SHOTS = {"plan_large": ("Plan large", "wide establishing shot"), "plan_moyen": ("Plan moyen", "medium shot"), "gros_plan": ("Gros plan", "close-up"),
          "tres_gros_plan": ("Très gros plan", "extreme close-up macro"), "contre_plongee": ("Contre-plongée", "low angle shot"),
          "plongee": ("Plongée", "high angle shot"), "aerien": ("Vue aérienne", "aerial view from above"), "epaule": ("Par-dessus l'épaule", "over-the-shoulder shot"),
@@ -79,12 +80,22 @@ def new_scene(**kw):
             "duration": 5.0, "seed": 1, "volume": 1.0, "ambience_volume": 1.0, "grade": None, "assets": {}} | kw
 
 
+_GEAR = re.compile(r"\b(shot|filmed|captured) (on|with)\b|\b(lens|lenses|cameras?|tripod|dslr|drone|arri|imax)\b|\b\d+ ?mm\b", re.I)
+
+
+def _no_gear(text, strict=True) -> str:
+    """Retire les mentions de matériel de tournage. strict=False garde les caméras qui font partie du sujet."""
+    if strict:
+        return ", ".join(p.strip() for p in re.split(r"[,;]", text) if p.strip() and not _GEAR.search(p))
+    return re.sub(r",?\s*\b(shot|filmed|captured) (on|with) [^,.;]*(camera|lens|film|\d+ ?mm)[^,.;]*|,\s*[^,.;]*\b(\d+ ?mm|anamorphic|telephoto)\b[^,.;]*", "", text, flags=re.I)
+
+
 def compose_prompt(doc, sc) -> str:
     """Description complète envoyée au générateur d'images."""
     style = STYLES.get(doc["brief"]["style"], STYLES["photorealiste"])[1]
     people = {c["id"]: c for c in doc["script"].get("characters", [])}
     who = "; ".join(f"{people[c]['name']}: {people[c]['look']}" for c in sc["characters"] if c in people)
-    bits = [SHOTS.get(sc["shot"], ("", ""))[1], sc["visual"].strip().rstrip("."), who, sc["light"], doc["script"].get("look", ""), style]
+    bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, _no_gear(sc["light"]), _no_gear(doc["script"].get("look", "")), style]
     return ". ".join(b for b in bits if b) + ". No text, no watermark, no logo."
 
 
@@ -125,6 +136,9 @@ def _system(brief):
             "La narration est en français impeccable, naturelle à l'oral, avec des phrases courtes et variées, sans clichés ni répétitions. "
             "Les descriptions visuelles sont en anglais, concrètes : sujet, action, décor, époque, matières, lumière. "
             "Chaque description se suffit à elle-même : ne dis jamais « the same » ni « previous ». "
+            "Décris seulement ce qui existe dans la scène, jamais le tournage : ni caméra, ni objectif, ni équipe, ni pellicule. "
+            "Montre le sujet vivant et en action. Squelettes, fossiles ou musée seulement si la narration parle de fouilles ou de restes. "
+            "Décris un phénomène par ce qu'il est, sans image toute faite : un impact d'astéroïde est une boule de feu à l'horizon et un rideau de roches projetées, jamais un « mushroom cloud ». "
             "Ne demande jamais de texte écrit dans l'image. Respecte la réalité de l'époque et du lieu : vêtements, architecture, espèces, objets. "
             + ("Tu t'appuies sur les sources fournies et n'inventes ni chiffre, ni date, ni citation." if factual else ""))
 
@@ -143,7 +157,7 @@ Durée totale : {total} secondes. Format d'image : {brief['format']}.
 {src}
 
 Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière conclut. Les durées (seconds) font {total} au total.
-« look » : identité visuelle commune en anglais (palette, lumière, texture), sans sujet précis, 20 mots maximum.
+« look » : identité visuelle commune en anglais (palette, lumière, texture), sans sujet précis ni matériel de tournage, 20 mots maximum.
 « music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
 « characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, visage, cheveux, tenue). Liste vide sinon.
 « facts » : les faits essentiels, chacun avec l'identifiant de sa source (vide si aucune).""",

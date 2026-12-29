@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Job, Line, media, Project, Scene, useApp } from './api'
 import type { Act } from './Studio'
 import { Check, Field, Pick, Select, Slider, Text } from './ui'
+import { VoicePicker } from './VoicePicker'
 
 const ENGINE: Record<string, string> = { voxcpm2: 'VoxCPM2', qwen3: 'Qwen3-TTS', legeres: 'la voix de secours légère' }
 let playing: HTMLAudioElement | null = null
@@ -10,7 +11,7 @@ export function listen(url: string) { playing?.pause(); playing = new Audio(url)
 
 export default function Inspector({ p, scene: s, index, act, jobs }: { p: Project; scene: Scene; index: number; act: Act; jobs: Job[] }) {
   const [tab, setTab] = useState<'image' | 'voix' | 'son' | 'projet'>('image')
-  const { options, voices } = useApp()
+  const { options } = useApp()
   const set = (x: Partial<Scene>) => act(`/scenes/${s.id}`, 'PATCH', x)
   const brief = (x: object) => act('', 'PATCH', { brief: x })
   const mine = (kind: string) => jobs.some(j => j.kind === kind && (!j.params.scene || j.params.scene === s.id))
@@ -52,7 +53,7 @@ export default function Inspector({ p, scene: s, index, act, jobs }: { p: Projec
         <Field label="Narration"><Text rows={5} value={s.narration} placeholder="Laisse vide pour un plan sans voix" onSave={v => set({ narration: v })} /></Field>
         <div className="row"><input value={ask} placeholder="Consigne : plus court, plus dramatique…" onChange={e => setAsk(e.target.value)} /><button className="small" disabled={!ask.trim() || mine('rewrite')} onClick={() => act('/run/rewrite', 'POST', { scene: s.id, instruction: ask }).then(ok => ok && setAsk(''))}>Réécrire</button></div>
         <div className="two">
-          <Field label="Voix"><Select value={s.voice ?? ''} empty="Comme le projet" options={voices} onChange={v => set({ voice: v || null })} /></Field>
+          <VoicePicker label="Voix" value={s.voice ?? ''} empty="Comme le projet" onChange={v => set({ voice: v || null })} />
           <Field label="Émotion"><Select value={s.emotion} options={options.emotions} onChange={v => set({ emotion: v })} /></Field>
         </div>
         <button className="wide" disabled={mine('voices') || !s.narration.trim()} onClick={() => act('/run/voices', 'POST', { scene: s.id })}><Mic size={15} />{mine('voices') ? 'Lecture en cours…' : s.assets.voice ? 'Appliquer à la voix du plan' : 'Lire ce plan'}</button>
@@ -70,7 +71,8 @@ export default function Inspector({ p, scene: s, index, act, jobs }: { p: Projec
 
       {tab === 'projet' && <>
         <h2>Voix et rythme</h2>
-        <Field label="Narrateur"><Select value={b.voice} options={voices} onChange={v => brief({ voice: v })} /></Field>
+        <VoicePicker label="Narrateur" value={b.voice} onChange={v => brief({ voice: v })} />
+        {p.doc.scenes.some(x => x.stale_voice && x.assets.voice) && <p className="warnline">Le texte ou la voix a changé : mets les voix à jour pour l'entendre dans la vidéo.</p>}
         <Slider label="Vitesse de lecture" value={b.speed} min={.7} max={1.4} step={.01} unit="×" onSave={v => brief({ speed: v })} />
         <Slider label="Ton" value={b.pitch} min={-4} max={4} step={.5} unit=" demi-tons" onSave={v => brief({ pitch: v })} />
         <div className="row wrap"><button className="small" disabled={mine('voices')} onClick={() => act('/run/voices')}><Mic size={14} />Mettre à jour toutes les voix</button>

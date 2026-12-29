@@ -110,3 +110,15 @@ def test_mention_ia_seulement_si_vrai(moteurs):
     assert render._credit(d["scenes"], d).endswith("Créé par IA : voix")
     d["scenes"][0]["assets"]["image"]["origin"] = "ia"
     assert render._credit(d["scenes"], d).endswith("Créé par IA : images, voix")
+
+
+def test_pas_de_materiel_de_tournage_dans_les_images():
+    from fdv.engines import script
+    doc = {"brief": {"style": "x"}, "script": {"look": "muted earth tones, 35mm lens, soft haze"}}
+    for style in script.STYLES:
+        doc["brief"]["style"] = style
+        p = script.compose_prompt(doc, script.new_scene(visual="A herd of Triceratops drinks at a river, shot on ARRI camera, golden dust", light="low sun, camera flash"))
+        assert not script._GEAR.search(p), p
+        assert "Triceratops" in p and "golden dust" in p and "soft haze" in p and "low sun" in p
+    p = script.compose_prompt(doc, script.new_scene(visual="A photographer holds an old camera in a Paris street"))
+    assert "old camera" in p

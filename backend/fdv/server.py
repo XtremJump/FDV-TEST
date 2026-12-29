@@ -55,8 +55,9 @@ def project(pid):
         im = s["assets"].get("image")
         s["stale_image"] = bool(im and im.get("origin") == "ia" and im.get("sig") != pipeline.image_sig(p["doc"], s))
         s["sentences"] = sentences(s["narration"])
-        said = [l["text"] for l in (s["assets"].get("voice") or {}).get("lines", [])]
-        s["stale_voice"] = said != s["sentences"]
+        lines = (s["assets"].get("voice") or {}).get("lines", [])
+        who = s["voice"] or p["doc"]["brief"]["voice"]
+        s["stale_voice"] = [l["text"] for l in lines] != s["sentences"] or any(l.get("voice", who) != who for l in lines)
     return p
 
 
@@ -427,6 +428,13 @@ def list_voices():
 def design(b: dict = Body()):
     vid = voices.create_described(b.get("name", ""), b.get("description", ""), b.get("light", "homme"))
     return {"id": vid, "job": jobs.submit("voice_candidates", voice=vid)}
+
+
+@app.post("/api/voices/prepare")
+def prepare_voices(b: dict = Body(default={})):
+    if b.get("voice"):
+        voices.get(b["voice"])
+    return jobs.submit("voice_prepare", voice=b.get("voice"))
 
 
 @app.post("/api/voices/{vid}/candidates")

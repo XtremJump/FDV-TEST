@@ -23,6 +23,12 @@ PRESETS = [
     ("cinema", "Bande-annonce de cinéma", "homme", "A French man, deep gravelly dramatic movie trailer voice, native French accent, intense, slow with strong emphasis"),
     ("tiktok", "TikTok, dynamique", "femme2", "A young French woman in her twenties, bright energetic voice, native French accent, fast lively social media delivery"),
     ("calme", "Calme, apaisante", "femme", "A French woman in her fifties, gentle soothing low voice, native French accent, very calm, slow and reassuring"),
+    ("homme-conteur", "Conteur âgé", "homme", "A French man in his seventies, slightly husky warm grandfatherly voice, native French accent, slow captivating storyteller"),
+    ("homme-dynamique", "Homme, dynamique", "homme", "A French man in his thirties, bright energetic baritone voice, native French accent, upbeat presenter, lively pace"),
+    ("homme-mystere", "Homme, mystère", "homme", "A French man in his forties, low hushed breathy voice, native French accent, suspenseful true crime narrator, slow pace"),
+    ("femme-grave", "Femme, voix grave", "femme", "A French woman in her fifties, deep rich contralto voice, native Parisian French accent, elegant and composed narrator"),
+    ("femme-jeune", "Femme jeune", "femme2", "A French woman in her early twenties, light clear soprano voice, native French accent, natural and friendly"),
+    ("femme-conteuse", "Conteuse", "femme", "A French woman in her sixties, tender warm slightly husky voice, native French accent, expressive bedtime storyteller, slow pace"),
 ]
 EMOTIONS = {
     "neutre": ("Neutre", ""),
@@ -58,6 +64,7 @@ def get(vid) -> dict:
     if not v:
         raise UserError("Cette voix n'existe plus.")
     v["ready"] = (d / "reference.wav").exists()
+    v["gender"] = "homme" if v.get("light") == "homme" else "femme"
     return v
 
 

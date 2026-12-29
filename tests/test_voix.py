@@ -136,3 +136,25 @@ def test_nouvelle_ecriture_meme_son(moteurs, maison):
     a = n.line(maison / "v", "En 1995, tout change.", "homme-documentaire")
     b = n.line(maison / "v", "En mille neuf cent quatre-vingt-quinze, tout change.", "homme-documentaire")
     assert a["file"] == b["file"] and b["text"].startswith("En mille")
+
+
+def test_extraits_de_toutes_les_voix(moteurs):
+    avant = [v["id"] for v in voices.listing()]
+    assert len(avant) == len(set(avant)) >= 15
+    lancer("voice_prepare", voice="femme")
+    assert [v["id"] for v in voices.listing() if v["ready"]] == ["femme"]
+    version = voices.get("femme")["version"]
+    assert lancer("voice_prepare")["status"] == "done"
+    assert all(v["ready"] for v in voices.listing())
+    assert voices.get("femme")["version"] == version          # une voix déjà fixée ne change pas
+
+
+def test_changer_de_narrateur_demande_une_mise_a_jour(moteurs):
+    from fdv.server import project
+    pid = projet()
+    lancer("voices", pid)
+    assert not any(s["stale_voice"] for s in project(pid)["doc"]["scenes"])
+    db.edit_project(pid, lambda d: d["brief"].update(voice="femme"))
+    assert all(s["stale_voice"] for s in project(pid)["doc"]["scenes"])
+    lancer("voices", pid)
+    assert not any(s["stale_voice"] for s in project(pid)["doc"]["scenes"])

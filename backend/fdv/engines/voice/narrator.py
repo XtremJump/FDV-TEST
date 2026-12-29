@@ -65,7 +65,7 @@ class Narrator:
         scores = []
         for n in range(1, count + 1):
             if self.ctx:
-                self.ctx.progress((n - 1) / count, f"Essai de voix {n} sur {count}")
+                self.ctx.progress((n - 1) / count, f"{v['name']} : essai {n} sur {count}")
             out = voices.candidate(vid, n)
             self._speak(e, voices.REF_TEXT, out, style=v["description"], seed=1000 + n * 77, quality=15)
             audio.save(out, audio.level(audio.trim(audio.decode(out))))

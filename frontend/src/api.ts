@@ -25,7 +25,7 @@ export type Project = { id: string; title: string; updated: number; doc: Doc; la
 export type Job = { id: string; kind: string; project_id: string | null; params: Record<string, string>; status: string; progress: number; message: string; error: string; created: number; started: number; finished: number }
 export type Hardware = { gpu: { name: string; vram_total: number; vram_used: number; util: number; temp: number; driver: string } | null; ram_total: number; ram_used: number; cpu: number; disk_free: number; disk_total: number }
 export type Status = { hardware: Hardware; jobs: Job[]; llm: boolean }
-export type Voice = { id: string; name: string; description: string; kind: string; ready: boolean; version?: number; chosen?: number; scores?: number[]; consent?: { proprietaire: string; date: string } }
+export type Voice = { id: string; name: string; description: string; kind: string; gender: string; ready: boolean; version?: number; chosen?: number; scores?: number[]; consent?: { proprietaire: string; date: string } }
 export type Options = {
   version: string; brief: Brief; types: Opt[]; styles: Opt[]; cameras: Opt[]; shots: Opt[]; transitions: Opt[]; ambiences: Opt[]; grades: Opt[]; subtitles: Opt[]; emotions: Opt[]
   qualities: Opt[]; formats: string[]; profiles: (Opt & { format: string; size: number[]; subtitles: string })[]
@@ -55,5 +55,5 @@ export const useApp = () => useContext(Ctx)
 
 export const KINDS: Record<string, string> = {
   script: 'Scénario', generate: 'Vidéo complète', voices: 'Voix', image: 'Image', clip: 'Plan vidéo', character: 'Personnage', music: 'Musique', rewrite: 'Réécriture', render: 'Montage',
-  download: 'Téléchargement', install: 'Installation', voice_candidates: 'Création de voix', voice_sample: 'Essai de voix', voice_bench: 'Mesure de la voix',
+  download: 'Téléchargement', install: 'Installation', voice_candidates: 'Création de voix', voice_prepare: 'Extraits des voix', voice_sample: 'Essai de voix', voice_bench: 'Mesure de la voix',
 }

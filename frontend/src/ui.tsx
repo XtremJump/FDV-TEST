@@ -41,8 +41,8 @@ export function Pick({ label, accept, onFile, className = 'small' }: { label: Re
     <input ref={ref} type="file" hidden accept={accept} onChange={e => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = '' }} /></>
 }
 
-export function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+export function Dialog({ title, children, close, wide }: { title: string; children: ReactNode; close: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { ref.current?.showModal() }, [])
-  return <dialog ref={ref} onClose={close} onClick={e => e.target === ref.current && close()}><div className="dialog"><h2>{title}</h2>{children}</div></dialog>
+  return <dialog ref={ref} className={wide ? 'broad' : undefined} onClose={close} onClick={e => e.target === ref.current && close()}><div className="dialog"><h2>{title}</h2>{children}</div></dialog>
 }

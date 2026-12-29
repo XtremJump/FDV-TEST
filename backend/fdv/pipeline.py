@@ -12,6 +12,7 @@ import httpx
 from . import audio, config, db
 from .engines import comfy, render, research, script, synth
 from .engines.voice import engines as voice_engines
+from .engines.voice import voices
 from .engines.voice.narrator import Narrator
 from .engines.voice.textfr import sentences
 from .jobs import UserError, handler
@@ -351,6 +352,16 @@ def job_render(ctx, **kw):
 @handler("voice_candidates")
 def job_candidates(ctx, voice):
     Narrator(ctx).candidates(voice)
+
+
+@handler("voice_prepare")
+def job_prepare(ctx, voice=None):
+    """Fixe le timbre des voix qui n'ont pas encore d'enregistrement de référence, pour pouvoir les écouter et les comparer."""
+    todo = [v["id"] for v in voices.listing() if not v["ready"] and voice in (None, v["id"])]
+    nar = Narrator(ctx)
+    for k, vid in enumerate(todo):
+        ctx.span(k / len(todo), (k + 1) / len(todo))
+        nar.reference(vid)
 
 
 @handler("voice_sample")
