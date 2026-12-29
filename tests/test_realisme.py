@@ -366,7 +366,8 @@ def test_carte_louee(api, louee, monkeypatch):  # noqa: F811
 
 def test_script_de_location_correct(maison):
     s = remote.script([p["id"] for p in remote.packs()])
-    assert subprocess.run(["bash", "-n"], input=s, text=True, capture_output=True).returncode == 0
+    if not config.WINDOWS:      # sous Windows, « bash » n'est qu'un lanceur de WSL ; le script, lui, s'exécute sur une machine Linux
+        assert subprocess.run(["bash", "-n"], input=s, text=True, capture_output=True).returncode == 0
     code = s.split("<<'FIN'\n")[1].split("\nFIN")[0]
     compile(code, "garde", "exec")
 
