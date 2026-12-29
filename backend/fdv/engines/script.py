@@ -236,6 +236,7 @@ Décors : {'; '.join(p['name'] + ' (' + p['look'] + ', ' + p['light'] + ')' for 
 Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’est le début'} »
 
 Écris {count} plans pour la partie « {ch['title']} » ({ch['summary']}){f', volet {b + 1} sur {batches}' if batches > 1 else ''}.
+{fiction.part(story, k * batches + b, len(plan['chapters']) * batches) if story else ''}
 {'Total des paroles, dialogues et narration réunis' if talk else 'Total de narration'} : environ {words} mots, soit {max(4, words // count)} mots par plan{', sauf si le genre demande peu de paroles' if brief['type'] in ('musical', 'film') else ''}.
 « motion » : ce qui bouge dans l'image, en anglais, un seul mouvement simple. « light » : la lumière, en anglais.
 « place » : le nom exact d'un des décors ci-dessus, ou vide. « characters » : les noms exacts des personnages visibles.
@@ -267,6 +268,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         _framing(sc)
     if not factual:
         _hush(scenes)
+    clear = not story or fiction.understood(system, story, scenes, chars, ctx)
     _polish(brief, scenes, ctx)
     if factual:
         _review(system, brief, scenes, src, ctx)
@@ -278,7 +280,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         script["facts"] = [{"text": f["text"], "source": f["source"]} for f in found]
     if story:
         script["story"] = story
-        notes = [f"À relire, contradiction possible. {x}" for x in fiction.check(system, story, scenes, chars, ctx)]
+        notes = ([] if clear else ["L'histoire reste difficile à suivre pour quelqu'un qui la découvre : relis le scénario avant de continuer."]) + [f"À relire, contradiction possible. {x}" for x in fiction.check(system, story, scenes, chars, ctx)]
     _cover(system, intent, scenes, ctx)
     for sc in scenes:
         _framing(sc)

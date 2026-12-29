@@ -203,3 +203,35 @@ def test_recit_trop_court_complete_par_des_faits(monkeypatch):
     s = [script.new_scene(narration="Le Titanic heurte un iceberg.", proofs=[{"text": "t", "source": "S1", "quote": found[0]["quote"]}]), script.new_scene(narration="Il coule.", proofs=[])]
     out = verite.extend("s", s, SRC, found, 34, Ctx)
     assert [x["narration"].split()[0] for x in out] == ["Le", "Près", "Il"]
+
+
+def test_histoire_reprise_jusqu_a_etre_comprise(monkeypatch):
+    b = {"promesse": "p", "regles": ["r"], "personnages": [], "lieux": ["l"], "chronologie": [{"moment": "m", "evenement": "Odile demande l'heure au phare", "cause": "c"}], "indices": [], "fin": "Le phare s'éteint"}
+    manque = [[0, 1, 7], []]
+
+    def ask(system, user, schema, **_):
+        p = schema["properties"]
+        if "resume" in p:
+            assert "Le phare s'éteint" not in user or len(manque) == 1      # le spectateur ne voit pas le projet
+            return {"resume": "", "fin": "", "pas_compris": ""}
+        if "manque" in p:
+            return {"manque": manque.pop(0)}
+        return {"lignes": ["Odile demande l'heure. Le phare s'éteint.", "A dark lighthouse"]}
+    monkeypatch.setattr(llm, "ask_json", ask)
+    s = [script.new_scene(narration="Le vent hurle.", visual="A storm")]
+    assert fiction.understood("s", b, s, [], Ctx) and not manque
+    assert s[0]["narration"].startswith("Odile") and s[0]["visual"] == "A dark lighthouse"
+
+
+def test_prenoms_uses_remplaces():
+    b = {"promesse": "Elara et son phare", "regles": [], "personnages": [{"nom": "Elara", "role": "gardienne", "veut": "partir", "cache": ""}, {"nom": "Mehdi", "role": "marin", "veut": "", "cache": ""}], "lieux": [],
+         "chronologie": [{"moment": "", "evenement": "Elara parle", "cause": ""}], "indices": [], "fin": "Elara part"}
+    r = fiction.rename(b)
+    nom = r["personnages"][0]["nom"]
+    assert nom in fiction.NAMES[:20] and r["fin"] == f"{nom} part" and r["personnages"][1]["nom"] == "Mehdi"
+
+
+def test_chaque_evenement_est_confie_a_une_partie():
+    b = {"chronologie": [{"evenement": x} for x in "abcde"], "fin": "z"}
+    t = [fiction.part(b, k, 3) for k in range(3)]
+    assert all(sum(f" {x} " in f" {p} ".replace(";", " ").replace(".", " ") for p in t) == 1 for x in "abcde") and "la fin : z" in t[2] and "la fin" not in t[0]

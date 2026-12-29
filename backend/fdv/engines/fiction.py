@@ -1,8 +1,15 @@
 """Mode « Histoire inventée » : le monde, les personnages, la suite des causes et la fin sont décidés avant d'écrire le premier plan.
 Une fois l'histoire écrite, on cherche les contradictions et on les corrige, jusqu'à ce qu'il n'en reste plus."""
+import random
+
 from . import llm
+from .demande import plain
 
 ROUNDS = 3
+# Les modèles de langage redonnent toujours les mêmes prénoms : on les écarte et on en propose d'autres, tirés au sort.
+WORN = {"elara", "elias", "lyra", "aria", "kael", "luna", "aurora", "orion", "elena", "leo", "maya", "clara", "lena", "sarah", "marcus", "liam", "seraphina", "thorne", "zephyr", "nova", "eliott"}
+NAMES = ("Mahaut Perrine Solveig Odile Capucine Yvonne Nadège Bérénice Fanta Inès Rozenn Colombe Sidonie Leïla Garance Huguette Maïwenn Joséphine Awa Constance "
+         "Anselme Gaspard Yann Baptiste Issa Firmin Corentin Octave Mehdi Lazare Ronan Hippolyte Achille Bastien Tiago Ambroise Loïc Séverin Malo Félicien").split()
 
 
 def _schema():
@@ -23,14 +30,16 @@ Invente l'histoire AVANT de l'écrire, à la taille de cette durée : un seul fi
 « personnages » : nom, rôle, ce qu'il veut, ce qu'il cache ou ignore (vide si rien).
 « chronologie » : les événements dans l'ordre où ils arrivent, chacun causé par un précédent. Aucun hasard ne sauve un personnage.
 « indices » : ce qui est posé tôt et sa résolution plus tard.
-« fin » : ce qui arrive exactement et pourquoi c'était inévitable.
-Des noms et des idées qui surprennent : évite les prénoms, les retournements et les phrases que tout le monde attend. N'utilise aucune personne réelle.""", _schema(), temperature=.9, check=ctx.check)
-    return llm.ask_json(system, f"""Voici le projet d'une histoire de {brief['duration']} secondes pour la demande « {brief['prompt']} » :
+« fin » : ce qui arrive exactement, sous les yeux du spectateur, et pourquoi c'était inévitable.
+Chaque événement se voit ou s'entend : un geste, une parole précise, un objet, un fait. Interdits : « elle comprend que », « une certitude », « son destin », les symboles et les états d'âme à la place d'une action.
+Écris les paroles et les questions importantes mot pour mot. La fin apporte une information nouvelle qui change le sens du début.
+Prénoms possibles, si l'époque et le pays le permettent : {', '.join(random.sample(NAMES, 8))}. N'utilise aucune personne réelle.""", _schema(), temperature=.9, check=ctx.check)
+    return rename(llm.ask_json(system, f"""Voici le projet d'une histoire de {brief['duration']} secondes pour la demande « {brief['prompt']} » :
 
 {text(first)}
 
-Relis-le en scripte sévère : effet sans cause, personnage qui sait ce qu'il ne peut pas savoir, règle violée, horaire ou lieu impossible, indice sans résolution, fin qui ne répond pas à la promesse, trop d'événements pour la durée.
-Rends le projet entier, corrigé. Ce qui tient déjà reste identique.""", _schema(), temperature=.3, check=ctx.check)
+Relis-le en scripte sévère : effet sans cause, personnage qui sait ce qu'il ne peut pas savoir, règle violée, horaire ou lieu impossible, indice sans résolution, fin qui ne répond pas à la promesse, trop d'événements pour la durée, événement abstrait que l'on ne peut ni filmer ni raconter en une phrase.
+Rends le projet entier, corrigé. Ce qui tient déjà reste identique.""", _schema(), temperature=.3, check=ctx.check))
 
 
 def text(b) -> str:
@@ -41,6 +50,69 @@ def text(b) -> str:
                       "Personnages : " + " ; ".join(f"{p['nom']}, {p['role']}, veut {p['veut']}" + (f", cache ou ignore {p['cache']}" if p["cache"] else "") for p in b["personnages"]),
                       "Lieux : " + " ; ".join(b["lieux"]), "Chronologie :"] + [f"  {k + 1}. {e['moment']} : {e['evenement']} (parce que {e['cause']})" for k, e in enumerate(b["chronologie"])]
                      + [f"Indice : {i['pose']}. Résolution : {i['resolution']}" for i in b["indices"]] + [f"Fin : {b['fin']}"])
+
+
+def part(b, k, n) -> str:
+    """Les événements que la partie k sur n doit raconter."""
+    ev = b["chronologie"]
+    mine = ev[k * len(ev) // n:(k + 1) * len(ev) // n]
+    t = "Cette partie raconte, dans l'ordre et clairement : " + " ; ".join(e["evenement"] for e in mine) + "." if mine else ""
+    if k == n - 1:
+        t += f" Le dernier plan raconte la fin : {b['fin']}"
+    return t + " Le spectateur ne connaît pas le projet : ce qui n'est ni dit ni montré n'existe pas pour lui. Dis qui fait quoi, et ce que cela provoque."
+
+
+def rename(b) -> dict:
+    """Remplace un prénom usé dans tout le projet."""
+    import json
+    import re
+    t = json.dumps(b, ensure_ascii=False)
+    free = [n for n in random.sample(NAMES, len(NAMES)) if n not in t]
+    for p in b["personnages"]:
+        first = p["nom"].split()[0] if p["nom"].split() else ""
+        if plain(first) in WORN:
+            woman = bool(re.search(r"\b(?:elle|gardienne|fille|femme|mere|soeur|reine|une)\b|(?:euse|trice|ienne|iere)\b", plain(p["role"] + " " + p["veut"] + " " + p["cache"])))
+            new = next(n for n in free if (NAMES.index(n) < 20) == woman)
+            free.remove(new)
+            t = re.sub(rf"\b{re.escape(first)}\b", new, t)
+    return json.loads(t)
+
+
+def understood(system, b, scenes, chars, ctx) -> bool:
+    """Un lecteur qui ne connaît pas le projet raconte ce qu'il a compris. Si un événement ou la fin lui échappe, tout le texte est repris. Rend vrai quand l'histoire est claire."""
+    from .script import I, S, _arr, _obj
+    for tour in range(3):
+        rows = [r for r in _rows(scenes, chars) if r[1][r[2]].strip()]
+        told = "\n".join(f"[plan {k + 1}] {who} : {x[key]}" for k, x, key, who in rows)
+        ctx.progress(.78 + .02 * tour, "Histoire : est-elle claire pour quelqu'un qui la découvre ?")
+        seen = llm.ask_json("Tu es un spectateur ordinaire. Tu ne supposes rien : tu racontes seulement ce qui est dit ou montré.", f"{told}\n\nRaconte ce qui se passe, dans l'ordre, avec les causes. Puis dis comment cela finit. Dis franchement ce que tu n'as pas compris.",
+                            _obj(resume=S, fin=S, pas_compris=S), temperature=.2, check=ctx.check)
+        ev = b["chronologie"]
+        r = llm.ask_json("Tu compares deux textes avec rigueur.", "Événements prévus :\n" + "\n".join(f"{k}. {e['evenement']}" for k, e in enumerate(ev)) + f"""
+{len(ev)}. FIN : {b['fin']}
+
+Ce que le spectateur a compris :
+{seen['resume']} Fin : {seen['fin']} Pas compris : {seen['pas_compris']}
+
+« manque » : les numéros des événements qu'il n'a pas compris ou dont il ne parle pas. Un détail secondaire oublié ne compte pas. Liste vide si l'histoire et sa fin sont passées.""", _obj(manque=_arr(I, hi=len(ev) + 1)), temperature=0, check=ctx.check)
+        miss = [k for k in dict.fromkeys(r["manque"]) if 0 <= k <= len(ev)]
+        if not miss:
+            return True
+        if tour == 2:
+            return False
+        fix = llm.ask_json(system, f"""Projet de l'histoire :
+{text(b)}
+
+Texte actuel, ligne par ligne :
+{chr(10).join(f'{n}. [plan {k + 1}] {who} : {x[key]}' for n, (k, x, key, who) in enumerate(rows))}
+
+Un spectateur n'a pas compris : {' ; '.join(ev[k]['evenement'] if k < len(ev) else 'la fin, ' + b['fin'] for k in miss)}
+Réécris les {len(rows)} lignes, dans le même ordre, pour que toute l'histoire soit claire : chaque plan raconte un fait précis, le dernier raconte la fin. Remplace les phrases d'atmosphère par ce qui arrive.
+Longueur proche de l'actuelle, une ou deux phrases courtes par ligne. Français pour les paroles, anglais pour IMAGE, sans étiquette. L'image montre l'action racontée.""", _obj(lignes=_arr(S, len(rows), len(rows))), temperature=.5, check=ctx.check)["lignes"]
+        for (k, x, key, _), new in zip(rows, fix):
+            if new.strip():
+                scenes[k]["sounds_old"] = scenes[k].get("sounds_old") or key == "visual" and new.strip() != x[key]
+                x[key] = new.strip()
 
 
 def _rows(scenes, chars):
