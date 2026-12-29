@@ -6,7 +6,7 @@
 - Voix légères de secours en français, relues par Whisper.
 - Bascule quand VoxCPM2 tombe en panne, reprise d'une seule phrase, même enregistrement de référence pour toutes les phrases, arrêt immédiat : testés avec un faux processus vocal qui parle le même protocole.
 - Bibliothèque VoxCPM réelle, avec un minuscule modèle aux poids aléatoires : le branchement fonctionne. Cela ne dit rien de la qualité.
-- Les six recettes ComfyUI (images, personnages, deux vidéos, musique, bruitages) sont acceptées par ComfyUI 0.50.0. Elles n'ont pas été exécutées avec les vrais modèles.
+- Les six recettes ComfyUI (images, personnages, deux vidéos, musique, bruitages) sont acceptées par ComfyUI 0.50.0. Seule la musique (ACE-Step) a été générée avec le vrai modèle : 50 secondes en 458 secondes, sur processeur avec 16 Go de mémoire et les options ComfyUI « --bf16-unet --cache-none ».
 - Interface : actions principales essayées dans Chromium.
 
 - VoxCPM2 avec ses vrais poids, sur processeur : cinq textes documentaires français, 3,8 % de mots mal compris à la réécoute par Whisper, ressemblance de 0,81 en moyenne et 0,59 au minimum. Environ 5 secondes de calcul par seconde de voix sans carte graphique.
@@ -18,7 +18,7 @@
 - VoxCPM2 sur la RTX 3060 : vitesse et mémoire. L'interface affiche « Non validé » tant que la mesure n'a pas été faite sur l'ordinateur.
 - Qwen3-TTS avec ses vrais poids.
 - Gemma 4 par Ollama sous Windows, et les scénarios de plusieurs minutes.
-- Images, vidéos, musique et bruitages générés avec les vrais modèles.
+- Images, vidéos et bruitages générés avec les vrais modèles, et musique sur la RTX 3060.
 - Encodage par la carte graphique (NVENC).
 
 ## Limites connues

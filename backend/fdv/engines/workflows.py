@@ -114,7 +114,8 @@ def ace_step(tags, seconds, seed, bpm=90, key="D minor"):
         "ms": n("ModelSamplingAuraFlow", model=["unet", 0], shift=3.0),
         "ks": n("KSampler", model=["ms", 0], seed=seed, steps=8, cfg=1.0, sampler_name="euler", scheduler="simple",
                 positive=["pos", 0], negative=["neg", 0], latent_image=["latent", 0], denoise=1.0),
-        "decode": n("VAEDecodeAudio", samples=["ks", 0], vae=["vae", 0]),
+        # Décodage par morceaux : décoder tout le morceau d'un coup épuise la mémoire (constaté avec 16 Go sans carte graphique)
+        "decode": n("VAEDecodeAudioTiled", samples=["ks", 0], vae=["vae", 0], tile_size=256, overlap=32),
         "out": n("SaveAudio", audio=["decode", 0], filename_prefix="fdv/musique"),
     }, "out"
 
