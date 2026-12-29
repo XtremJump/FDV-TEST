@@ -491,3 +491,34 @@ def test_sons_revus_quand_l_image_change(monkeypatch):
         progress = staticmethod(lambda *x: None)
     pipeline._match_sounds(C, "p")
     assert seen == [1] and (feu["ambience"], feu["sounds_old"]) == ("nuit", False) and calme["ambience"] == "feu"
+
+
+def test_resultat_ecrit_apres_le_signal_de_fin(monkeypatch, tmp_path):
+    """ComfyUI envoie « execution_success » avant de remplir l'historique."""
+    reads = []
+
+    class WS:
+        __enter__ = lambda self: self
+        __exit__ = lambda *a: None
+        recv = lambda self, timeout: json.dumps({"type": "execution_success", "data": {"prompt_id": "p"}})
+
+    class R:
+        status_code = 200
+
+        def __init__(self, j=None):
+            self.j = j
+        json = lambda self: self.j
+        raise_for_status = lambda self: None
+        iter_bytes = lambda self: [b"image"]
+        __enter__ = lambda self: self
+        __exit__ = lambda *a: None
+
+    def get(path, **k):
+        reads.append(path)
+        return R({} if len(reads) < 4 else {"p": {"outputs": {"out": {"images": [{"filename": "a.png"}]}}}})
+    monkeypatch.setattr(comfy, "connect", lambda *a, **k: WS())
+    monkeypatch.setattr(comfy, "_post", lambda *a, **k: R({"prompt_id": "p"}))
+    monkeypatch.setattr(comfy, "_get", get)
+    monkeypatch.setattr(comfy.httpx, "stream", lambda *a, **k: R())
+    comfy.run({"out": {"class_type": "SaveImage", "inputs": {}}}, "out", tmp_path / "a.png")
+    assert (tmp_path / "a.png").read_bytes() == b"image" and len(reads) == 4
