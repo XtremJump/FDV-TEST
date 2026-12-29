@@ -12,6 +12,7 @@ import numpy as np
 from .. import audio, config, hardware
 from ..jobs import UserError
 from . import subtitles, synth
+from .voice.voices import delivery
 
 FPS = 30
 FORMATS = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "4:5": (1080, 1350), "21:9": (2560, 1080)}
@@ -45,7 +46,8 @@ def probe(path) -> dict:
     d = json.loads(r.stdout or "{}")
     v = next((s for s in d.get("streams", []) if s["codec_type"] == "video"), {})
     a = next((s for s in d.get("streams", []) if s["codec_type"] == "audio"), None)
-    return {"duration": float(d.get("format", {}).get("duration", 0) or 0), "width": v.get("width"), "height": v.get("height"), "codec": v.get("codec_name"),
+    num, _, den = (v.get("r_frame_rate") or "0/1").partition("/")
+    return {"duration": float(d.get("format", {}).get("duration", 0) or 0), "fps": float(num) / max(1.0, float(den or 1)), "width": v.get("width"), "height": v.get("height"), "codec": v.get("codec_name"),
             "audio": a and a["codec_name"]}
 
 
@@ -59,6 +61,8 @@ def _camera(kind, frames):
         "pano_droite": ("1.16", f"(.435+.13*{e})", ".5"), "haut": ("1.16", ".5", f"(.565-.13*{e})"), "bas": ("1.16", ".5", f"(.435+.13*{e})"),
         "epaule": ("1.07", f"(.5+.012*sin(on/19)+.006*sin(on/7.3))", "(.5+.010*sin(on/23+1)+.005*sin(on/8.1))"),
         "aerien": (f"(1.20-.14*{e})", ".5", f"(.54-.05*{e})"),
+        "travelling_arriere": (f"(1.26-.24*{e})", ".5", f"(.48+.02*{e})"), "travelling_lateral": ("1.2", f"(.42+.16*{e})", ".5"),
+        "orbite": (f"(1.12+.06*{e})", f"(.46+.08*{e})", ".5"), "mise_au_point": (f"(1.03+.02*{e})", ".5", ".5"),
     }.get(kind, ("1.03", ".5", ".5"))
     l, r = f"W*({cx}-.5/{z})", f"W*({cx}+.5/{z})"
     u, d = f"H*({cy}-.5/{z})", f"H*({cy}+.5/{z})"
@@ -83,15 +87,21 @@ def render_shot(src: Path, out: Path, *, frames, size, camera, grade, speed=1.0,
         cw, ch = _even(w * 1.25), _even(h * 1.25)
         vf = [f"scale={cw}:{ch}:force_original_aspect_ratio=increase:flags=lanczos:out_color_matrix=bt709:out_range=tv", f"crop={cw}:{ch}", "setsar=1", "format=yuv444p",
               _camera(camera, frames), f"scale={w}:{h}:flags=lanczos"]
+        if camera == "mise_au_point":      # du flou au net, comme une bague tournée à la main
+            vf.append(f"split[net][copie];[copie]gblur=sigma={h / 70:.1f}[flou];[flou][net]xfade=transition=fade:duration={min(1.6, frames / FPS * .4):.2f}:offset=0")
         pre = ["-loop", "1", "-framerate", str(FPS), "-i", src]
     else:
-        need, have = frames / FPS, probe(src)["duration"] / max(.1, speed)
+        info = probe(src)
+        # 32 images par seconde (16 doublées par RIFE) jouées à 30 : cadence parfaite, et un ralenti de 6 % que l'œil ne voit pas.
+        speed *= FPS / info["fps"] if 31 <= info["fps"] <= 33 else 1
+        smooth = smooth and info["fps"] < 28
+        need, have = frames / FPS, info["duration"] / max(.1, speed)
         if not have:
             raise UserError(f"La vidéo « {src.name} » est illisible.")
         k = speed / min(1.35, max(1.0, need / have))
         vf = [f"setpts=(PTS-STARTPTS)/{k:.5f}"]
         vf.append(f"minterpolate=fps={FPS}:mi_mode=mci:mc_mode=aobmc:vsbmc=1" if smooth else f"fps={FPS}")
-        vf += [f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos", f"crop={w}:{h}", "setsar=1", "unsharp=5:5:0.45:3:3:0",
+        vf += [f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos", f"crop={w}:{h}", "setsar=1", "unsharp=5:5:0.2:3:3:0" if min(info["width"] or 0, info["height"] or 0) >= 900 else "unsharp=5:5:0.45:3:3:0",
                "tpad=stop_mode=clone:stop=-1"]
         pre = ["-i", src]
     vf += ([g] if g else []) + ["format=yuv420p"]
@@ -115,7 +125,10 @@ def layout(doc) -> list[dict]:
     last = len(doc["scenes"]) - 1
     for i, s in enumerate(doc["scenes"]):
         v = s["assets"].get("voice") or {}
-        pause = .35 if doc["brief"]["format"] == "9:16" else .55
+        pause = (.35 if doc["brief"]["format"] == "9:16" else .55) * delivery(doc["brief"].get("type"))[0]
+        nxt = doc["scenes"][i + 1] if i < last else {}
+        if s.get("dialogue") and nxt.get("dialogue"):     # champ, contrechamp : la réponse vient vite, ou coupe la parole
+            pause = 0.0 if s["dialogue"][-1]["text"].rstrip().endswith("—") else .12
         lead = .5 if i == 0 and doc["brief"].get("title_card") else .12
         dur = max(1.0, v["seconds"] + lead + pause + s["tail"]) if v.get("seconds") else max(1.0, s["duration"] + s["tail"])
         if i == last:
@@ -205,7 +218,7 @@ def render(doc, folder: Path, out: Path, ctx, *, size, codec="h264", subs=None, 
     (work / "liste.txt").write_text("".join(f"file '{p.as_posix()}'\n" for p in pieces), "utf-8")
 
     ctx.progress(.66, "Mixage du son")
-    audible = mix_tracks(doc, lay, folder, work, total, tr)
+    audible, mix = mix_tracks(doc, lay, folder, work, total, tr)
 
     lines = [(lay[i]["start"] + lay[i]["voice_at"], l) for i, s in enumerate(scenes) for l in (s["assets"].get("voice") or {}).get("lines", [])]
     subs = subs or b.get("subtitles", "classique")
@@ -252,7 +265,7 @@ def render(doc, folder: Path, out: Path, ctx, *, size, codec="h264", subs=None, 
         out.with_suffix(".srt").write_text(srt, "utf-8-sig")
     shutil.rmtree(work, ignore_errors=True)
     _clean(cache, {p.name for p in pieces + shots})
-    return {"duration": total, "size": size}
+    return {"duration": total, "size": size, "mix": mix}
 
 
 def _credit(scenes, doc) -> str:
@@ -298,8 +311,54 @@ def _run_progress(args, cwd, total, tell, check):
         raise RuntimeError("FFmpeg : " + (cwd / "ffmpeg.log").read_text("utf-8", "replace")[-900:])
 
 
+def _rms(x) -> float:
+    return float(np.sqrt(np.mean(np.square(x)))) if len(x) else 0.0
+
+
+def _db(v) -> float:
+    return 20 * float(np.log10(max(v, 1e-6)))
+
+
+def _loop(x, n):
+    """Répète un son par fondu enchaîné jusqu'à n échantillons."""
+    fade = min(int(1.5 * audio.SR), len(x) // 3)
+    if fade < 100:
+        return x[:n]
+    r, out = np.linspace(0, 1, fade, dtype="float32")[:, None], x
+    while len(out) < n:
+        out = np.concatenate([out[:-fade], out[-fade:] * np.sqrt(1 - r) + x[:fade] * np.sqrt(r), x[fade:]])
+    return out[:n]
+
+
+def _bed(x, seconds):
+    """Fond enregistré : niveau constant, longueur du plan, entrée et sortie douces."""
+    x = _loop(x * (.035 / max(1e-5, _rms(x))), int(seconds * audio.SR)).copy()
+    k = min(len(x) // 2, int(.35 * audio.SR))
+    ramp = np.linspace(0, 1, k, dtype="float32")[:, None]
+    x[:k] *= ramp
+    x[-k:] *= ramp[::-1]
+    return np.clip(x, -.9, .9)
+
+
+def _effect(x, seconds):
+    """Bruit ponctuel : le silence du début est retiré, pour que le son tombe sur l'action."""
+    loud = np.flatnonzero(np.abs(x).max(1) > .08 * max(1e-5, float(np.abs(x).max())))
+    if not len(loud):
+        return x[:0]
+    x = x[max(0, loud[0] - 200):][:int(seconds * audio.SR)].copy()
+    x *= .42 / max(1e-5, float(np.abs(x).max()))
+    k = min(len(x), int(.25 * audio.SR))
+    x[-k:] *= np.linspace(1, 0, k, dtype="float32")[:, None]
+    return x
+
+
+MARGIN = 10.0      # écart voulu entre la voix et le reste, en décibels
+
+
 def mix_tracks(doc, lay, folder, work, total, tr):
-    """Pistes séparées : voix, ambiances et bruitages, musique (la musique baisse seule sous la voix à l'encodage)."""
+    """Pistes séparées : voix, ambiances et bruitages, musique (la musique baisse seule sous la voix à l'encodage).
+    Renvoie (y a-t-il du son, mesures) : l'écart entre la voix et le fond est mesuré phrase par phrase, et le fond baissé là où il gêne."""
+    from .script import MOMENTS
     n, sr, b = int(total * audio.SR) + 1, audio.SR, doc["brief"]
     voice, amb = np.zeros(n, "float32"), np.zeros((n, 2), "float32")
 
@@ -310,27 +369,58 @@ def mix_tracks(doc, lay, folder, work, total, tr):
     av = float(b.get("ambience_volume", .35))
     for i, s in enumerate(doc["scenes"]):
         p, a = lay[i], s["assets"]
+        g = av * s["ambience_volume"]
         if (a.get("voice") or {}).get("file"):
             add(voice, audio.decode(folder / a["voice"]["file"]), p["start"] + p["voice_at"], s["volume"])
-        if av and s["ambience"] != "aucune":
-            add(amb, synth.ambience(s["ambience"], p["duration"] + .5, i), p["start"] - .25, av * s["ambience_volume"])
+        if not g:
+            continue
+        bed = a.get("bed") if a.get("bed") and (folder / a["bed"]["file"]).exists() else None
+        if s["ambience"] != "aucune":
+            x = _bed(audio.decode(folder / bed["file"], 2), p["duration"] + .5) * 2.4 if bed else synth.ambience(s["ambience"], p["duration"] + .5, i)
+            add(amb, x, p["start"] - .25, g)
         if a.get("sfx"):
             x = audio.decode(folder / a["sfx"]["file"], 2)
-            add(amb, x[:int(p["duration"] * sr)], p["start"], av * 1.6 * s["ambience_volume"])
-        if i < len(tr) and s["transition"] in ("glisse", "zoom", "flou") and av:
+            add(amb, x[:int(p["duration"] * sr)], p["start"], 1.6 * g)
+        for x in a.get("sounds") or []:
+            if (folder / x["file"]).exists():
+                at = MOMENTS.get(x.get("when"), ("", None))[1]
+                y = _effect(audio.decode(folder / x["file"], 2), p["duration"] * (1 - (at or 0)))
+                add(amb, y, p["start"] + p["duration"] * (at or 0), 1.3 * g)
+        if i < len(tr) and s["transition"] in ("glisse", "zoom", "flou"):
             add(amb, synth.whoosh(.7, i), p["start"] + p["duration"] - .4, av * .9)
+
+    m, music = doc.get("music") or {}, None
+    if m.get("file") and (folder / m["file"]).exists() and float(b.get("music_volume", .5)) > 0:
+        music = _loop(audio.decode(folder / m["file"], 2), n)
+        music *= min(2.0, .16 / max(1e-5, _rms(music)), .98 / max(1e-5, float(np.abs(music).max())))      # même force d'une musique à l'autre
+        audio.save(work / "musique.wav", music)
+    # La musique perd environ 11 dB sous la voix (compresseur de l'encodage) : on en tient compte dans la mesure.
+    under = float(b.get("music_volume", .5)) * 10 ** (-11 / 20)
+    gain, lines, lowered = np.ones(n, "float32"), [], []
+    for i, s in enumerate(doc["scenes"]):
+        worst = 0.0
+        for l in (s["assets"].get("voice") or {}).get("lines", []):
+            u, v = (int((lay[i]["start"] + lay[i]["voice_at"] + l[k]) * sr) for k in ("start", "end"))
+            said, bed = _db(_rms(voice[u:v])), _rms(amb[u:v])
+            if v - u < sr // 5 or said < -55:
+                continue
+            back = _rms(music[u:v]) * under if music is not None else 0.0
+            room = max(1e-6, 10 ** ((said - MARGIN) / 10) - back ** 2) ** .5      # place qui reste au fond une fois la musique comptée
+            k = min(1.0, max(.008, room / max(1e-6, bed)))
+            if k < 1:
+                gain[max(0, u - sr // 4):v + sr // 3] = np.minimum(gain[max(0, u - sr // 4):v + sr // 3], k)
+                worst = max(worst, -_db(k))
+            lines.append({"scene": i, "margin": round(said - _db(((bed * k) ** 2 + back ** 2) ** .5), 1)})
+        if worst > 1.5:
+            lowered.append({"scene": i, "by": round(worst, 1)})
+    if lowered or gain.min() < 1:      # baisse progressive : 0,25 s avant la phrase, remontée douce après
+        w = int(.24 * sr) | 1
+        c = np.concatenate([[0.0], np.cumsum(np.pad(gain, w // 2, mode="edge"), dtype="float64")])
+        amb *= ((c[w:] - c[:-w]) / w).astype("float32")[:n, None]
     audio.save(work / "voix.wav", np.stack([voice, voice], 1))
     audio.save(work / "ambiances.wav", amb)
-    m = doc.get("music") or {}
-    if m.get("file") and (folder / m["file"]).exists() and float(b.get("music_volume", .5)) > 0:
-        x = audio.decode(folder / m["file"], 2)
-        fade, out = int(2 * sr), x
-        while len(out) < n and len(x) > 3 * fade:   # boucle avec fondu enchaîné
-            r = np.linspace(0, 1, fade, dtype="float32")[:, None]
-            out = np.concatenate([out[:-fade], out[-fade:] * (1 - r) + x[:fade] * r, x[fade:]])
-        audio.save(work / "musique.wav", out[:n])
-        return True
-    return bool(np.abs(voice).max() > 1e-4 or np.abs(amb).max() > 1e-4)
+    audible = music is not None or bool(np.abs(voice).max() > 1e-4 or np.abs(amb).max() > 1e-4)
+    return audible, {"lines": lines, "lowered": lowered}
 
 
 def poster(video: Path, out: Path, at=1.0):

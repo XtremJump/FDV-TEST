@@ -188,7 +188,7 @@ Durée totale : {total} secondes. Format d'image : {brief['format']}.
 
 Fiche de la demande, à respecter point par point :
 {sheet}
-
+{_given(brief)}
 Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière conclut. Les durées (seconds) font {total} au total.
 « look » : identité visuelle commune en anglais (palette, lumière, texture), sans sujet précis ni matériel de tournage, 20 mots maximum.
 « music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
@@ -201,6 +201,8 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
     ids = {s["id"] for s in sources}
     chars = [{"id": new_id(), "name": c["name"], "look": c["look"], "voice": v} for c, v in zip(plan["characters"], cast([c["voice"] for c in plan["characters"]], brief["voice"]))]
     places = [{"id": new_id(), **p} for p in plan["places"]]
+    # Personnages et décors choisis d'avance dans la bibliothèque : ils gardent leur image et leur voix.
+    chars, places = [_merge(kept, new) for kept, new in ((brief.get("_characters") or [], chars), (brief.get("_places") or [], places))]
     script = {"title": plan["title"].strip(), "synopsis": plan["synopsis"], "look": plan["look"], "music": plan["music"], "characters": chars, "places": places, "intent": intent,
               "facts": [{"text": f["text"], "source": f["source"].strip("[] ") if f["source"].strip("[] ") in ids else ""} for f in plan["facts"]]}
     scale = total / max(1, sum(max(1, c["seconds"]) for c in plan["chapters"]))
@@ -258,8 +260,43 @@ Total de narration : environ {words} mots, soit {max(4, words // count)} mots pa
         for sc in scenes:
             sc["checks"] = unsupported_numbers(sc["narration"], sources)
     _cover(system, intent, scenes, ctx)
+    scenes = _one_speaker(scenes)
     cinema.direct(scenes, places)
     return script, scenes
+
+
+def _given(brief) -> str:
+    """Éléments repris de la bibliothèque, à utiliser sous leur nom exact."""
+    rows = [f"{n} : {x['name']} ({x['look']})" for k, n in (("_characters", "Personnage imposé"), ("_places", "Décor imposé")) for x in brief.get(k) or []]
+    return "\nÀ utiliser sous leur nom exact :\n" + "\n".join(rows) + "\n" if rows else ""
+
+
+def _merge(kept, new):
+    have = {x["name"].lower() for x in kept}
+    return list(kept) + [x for x in new if x["name"].lower() not in have]
+
+
+def _one_speaker(scenes):
+    """Champ, contrechamp : un plan par personnage qui parle. Les lèvres se synchronisent alors sans confusion, et le montage est celui d'un vrai dialogue."""
+    out = []
+    for s in scenes:
+        runs = []
+        for l in s["dialogue"]:
+            if runs and runs[-1][0]["who"] == l["who"]:
+                runs[-1].append(l)
+            else:
+                runs.append([l])
+        if len(runs) < 2:
+            out.append(s)
+            continue
+        for k, run in enumerate(runs):
+            who = run[0]["who"]
+            out.append({**s, "id": new_id(), "assets": {}, "narration": s["narration"] if not k else "", "dialogue": run, "characters": [who], "shot": "gros_plan" if k % 2 else "plan_moyen", "camera": "fixe",
+                        "sounds": s["sounds"] if not k else [], "transition": s["transition"] if k == len(runs) - 1 else "coupe",
+                        "motion_prompt": "the person speaks naturally", "visual": s["visual"] if not k else "One single person speaking, seen from the front, same scene: " + s["visual"]})
+    for k, s in enumerate(out):
+        s["seed"] = k + 1
+    return out
 
 
 TALK = """« dialogue » : ce que disent les personnages à l'image, phrases courtes et parlées, avec hésitations ou silences (« ... ») quand la situation le veut. Un seul personnage parle à la fois.

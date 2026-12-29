@@ -46,11 +46,11 @@ def _auth() -> dict:
 
 
 def _get(path, **kw):
-    return httpx.get(url() + path, headers=_auth(), **kw)
+    return httpx.get(url() + "/api" + path, headers=_auth(), **kw)
 
 
 def _post(path, **kw):
-    return httpx.post(url() + path, headers=_auth(), **kw)
+    return httpx.post(url() + "/api" + path, headers=_auth(), **kw)
 
 
 def inventory() -> dict | None:
@@ -221,7 +221,7 @@ def run(graph, out_node, dest: Path, ctx=None) -> dict:
     if not files:
         raise UserError("ComfyUI n'a rendu aucun fichier. Détail : journaux/comfyui.log")
     f = files[0]
-    with httpx.stream("GET", url() + "/view", headers=_auth(), params={"filename": f["filename"], "subfolder": f.get("subfolder", ""),
+    with httpx.stream("GET", url() + "/api/view", headers=_auth(), params={"filename": f["filename"], "subfolder": f.get("subfolder", ""),
                                                        "type": f.get("type", "output")}, timeout=300) as r:
         r.raise_for_status()
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -314,9 +314,13 @@ def clip(prompt, fmt, seed, src, dest, ctx=None, engine=None):
     return {**_go(getattr(workflows, engine)(prompt, w, h, seed, upload(src)), dest, ctx), "engine": engine}
 
 
+def can_polish() -> bool:
+    return ready("relayvsr")[0] or ready("rife")[0]
+
+
 def polish(src, fps, dest, ctx=None):
     """Affine un plan animé avec ce qui est installé. Renvoie None s'il n'y a rien à faire."""
-    relay, rife = ready("relayvsr")[0], ready("rife")[0] and fps < 24
+    relay, rife = ready("relayvsr")[0], ready("rife")[0] and fps < 30
     if not relay and not rife:
         return None
     gpu.use("comfy")

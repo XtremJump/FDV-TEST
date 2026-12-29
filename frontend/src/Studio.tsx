@@ -1,10 +1,11 @@
-import { AlertTriangle, ArrowLeft, Download, ListVideo, Pause, Play, RefreshCw, ScrollText, Sparkles } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, BadgeCheck, CircleHelp, Download, ListVideo, OctagonAlert, Pause, Play, RefreshCw, ScrollText, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { active, api, clock, Job, KINDS, media, Project, Scene, useApp } from './api'
 import Inspector from './Inspector'
 import Timeline from './Timeline'
 import { Dialog, Field, Select, Text } from './ui'
 
+const INTENT = [['sujet', 'Sujet'], ['epoque', 'Époque'], ['lieu', 'Lieu'], ['environnement', 'Environnement'], ['personnages', 'Personnages'], ['vetements', 'Vêtements'], ['objets', 'Objets'], ['meteo', 'Météo'], ['eclairage', 'Éclairage'], ['ambiance', 'Ambiance'], ['emotions', 'Émotions'], ['mouvements', 'Mouvements'], ['camera', 'Caméra'], ['exigences', 'À montrer absolument'], ['choix', 'Sens retenu']] as const
 const NATURE: Record<string, string> = { source: 'Fait sourcé', a_verifier: 'À vérifier', reconstitution: 'Reconstitution imaginée', fiction: 'Fiction' }
 
 export default function Studio({ id }: { id: string }) {
@@ -12,7 +13,7 @@ export default function Studio({ id }: { id: string }) {
   const [p, setP] = useState<Project>()
   const [gone, setGone] = useState('')
   const [sel, setSel] = useState('')
-  const [view, setView] = useState<'scenario' | 'montage'>('montage')
+  const [view, setView] = useState<'scenario' | 'montage' | 'qualite'>('montage')
   const [time, setTime] = useState(0)
   const [exp, setExp] = useState(false)
   const seen = useRef('')
@@ -37,7 +38,7 @@ export default function Studio({ id }: { id: string }) {
   if (!p) return <div className="splash">Ouverture du projet…</div>
   const d = p.doc, scenes = d.scenes, i = Math.max(0, scenes.findIndex(s => s.id === sel)), scene = scenes[i]
   const total = p.layout.length ? p.layout[p.layout.length - 1].start + p.layout[p.layout.length - 1].duration : 0
-  const incomplete = scenes.filter(s => !s.assets.image && !s.assets.clip).length + scenes.filter(s => s.narration.trim() && s.stale_voice).length
+  const incomplete = scenes.filter(s => !s.assets.image && !s.assets.clip).length + scenes.filter(s => (s.narration.trim() || s.dialogue?.length) && s.stale_voice).length
   const main = running.find(j => j.status === 'running') ?? running[0]
   const last = jobs[0]
   const stale = !d.preview || p.updated - d.preview.at > 1.5
@@ -51,6 +52,7 @@ export default function Studio({ id }: { id: string }) {
         {scenes.length > 0 && <div className="tabs slim" role="tablist">
           <button role="tab" aria-selected={view === 'scenario'} onClick={() => setView('scenario')}><ScrollText size={15} />Scénario</button>
           <button role="tab" aria-selected={view === 'montage'} onClick={() => setView('montage')}><ListVideo size={15} />Montage</button>
+          {d.quality && <button role="tab" aria-selected={view === 'qualite'} onClick={() => setView('qualite')}><BadgeCheck size={15} />Qualité</button>}
         </div>}
         <div className="spacer" />
         {main ? <div className="now"><progress value={main.progress} /><span>{KINDS[main.kind]} : {main.message}</span><button className="small" onClick={() => api(`/api/jobs/${main.id}/cancel`, 'POST').then(refresh)}>Arrêter</button></div> : scenes.length > 0 && <>
@@ -63,7 +65,7 @@ export default function Studio({ id }: { id: string }) {
 
       {!scenes.length ? <Empty main={main} last={last} act={act} prompt={d.brief.prompt || d.brief.source_text} /> : <>
         {d.warnings.length > 0 && <div className="banner"><AlertTriangle size={18} /><div>{d.warnings.map(w => <p key={w}>{w}</p>)}</div><button className="small" onClick={() => act('', 'PATCH', { clear_warnings: true })}>Compris</button></div>}
-        {view === 'scenario'
+        {view === 'qualite' && d.quality ? <Report q={d.quality} open={k => { if (scenes[k]) { pick(scenes[k].id); setView('montage') } }} /> : view === 'scenario'
           ? <Script p={p} act={act} open={sid => { pick(sid); setView('montage') }} />
           : <div className="work">
             <Player p={p} scene={scene} time={time} setTime={setTime} setSel={setSel} total={total} />
@@ -87,12 +89,26 @@ function Empty({ main, last, act, prompt }: { main?: Job; last?: Job; act: Act; 
   </div>
 }
 
+const LEVEL: Record<string, [string, typeof BadgeCheck]> = { defaut: ['Défaut', OctagonAlert], attention: ['À regarder', AlertTriangle], inconnu: ['Non vérifié', CircleHelp], ok: ['Bon', BadgeCheck] }
+
+function Report({ q, open }: { q: NonNullable<Project['doc']['quality']>; open: (k: number) => void }) {
+  const go = (k: number | null) => k !== null && k !== undefined && <button className="small" onClick={() => open(k)}>Plan {k + 1}</button>
+  return <div className="script"><div className="sheet report">
+    <div className="score"><b>{String(q.score).replace('.', ',')}</b><span>sur 10</span><p className="dim">Note calculée sur le dernier export. Elle signale des défauts repérables, elle ne remplace pas ton œil.</p></div>
+    <h2>Contrôle final</h2>
+    <ul>{q.items.map((x, k) => { const [n, Icon] = LEVEL[x.level] ?? LEVEL.inconnu; return <li key={k} className={x.level}><Icon size={17} aria-label={n} /><span><b>{x.area}</b> {x.text}</span>{go(x.scene)}</li> })}</ul>
+    {q.fixed.length > 0 && <><h2>Corrigé automatiquement</h2><ul>{q.fixed.map((x, k) => <li key={k}><span>{x.text}</span>{go(x.scene)}</li>)}</ul></>}
+  </div></div>
+}
+
 function Script({ p, act, open }: { p: Project; act: Act; open: (id: string) => void }) {
   const d = p.doc
   const src = Object.fromEntries(d.sources.map(s => [s.id, s]))
   let chapter = ''
   return <div className="script"><div className="sheet">
     {d.script.synopsis && <p className="synopsis">{d.script.synopsis}</p>}
+    {d.script.intent && <details className="intent"><summary>Ce que le logiciel a compris de ta demande</summary><dl>
+      {INTENT.map(([k, n]) => { const v = d.script.intent![k]; const t = Array.isArray(v) ? v.join(' ; ') : v; return t ? <div key={k}><dt>{n}</dt><dd>{t}</dd></div> : null })}</dl></details>}
     {d.scenes.map((s, i) => {
       const head = s.chapter && s.chapter !== chapter ? s.chapter : ''
       chapter = s.chapter
@@ -102,6 +118,7 @@ function Script({ p, act, open }: { p: Project; act: Act; open: (id: string) => 
           <button className="num" title="Ouvrir dans le montage" onClick={() => open(s.id)}>{i + 1}</button>
           <div>
             <Text rows={Math.max(2, Math.ceil(s.narration.length / 78))} value={s.narration} placeholder="Plan sans narration" onSave={v => act(`/scenes/${s.id}`, 'PATCH', { narration: v })} />
+            {s.dialogue?.map((l, k) => <p key={k} className="speech"><b>{d.script.characters.find(c => c.id === l.who)?.name ?? '?'}</b> {l.text}</p>)}
             {s.checks.map(c => <p key={c} className="warnline"><AlertTriangle size={14} />{c}</p>)}
             <div className="meta"><span className={`nature ${s.nature}`}>{NATURE[s.nature] ?? s.nature}</span>
               {s.sources.map(x => src[x] && <a key={x} href={src[x].url} target="_blank" rel="noreferrer">{src[x].title}</a>)}</div>

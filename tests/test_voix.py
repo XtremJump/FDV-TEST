@@ -165,6 +165,7 @@ def test_faute_de_genre_refaite_puis_ton_neutre(moteurs, maison, monkeypatch):
     entendu = iter(["Une astéroïde géante arrive.", "Une astéroïde géante arrive.", "Un astéroïde géant arrive."])
     n = Narrator()
     monkeypatch.setattr(ear, "transcribe", lambda _: next(entendu))
+    monkeypatch.setattr(n, "tone", lambda *_: None)          # aucun enregistrement de ce ton n'est assez fidèle
     n.reference("homme-documentaire")
     n.check_ear = True
     r = n.line(maison / "v", "Un astéroïde géant arrive.", "homme-documentaire", emotion="grave")

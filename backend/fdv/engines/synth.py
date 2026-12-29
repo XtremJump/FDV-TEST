@@ -6,6 +6,11 @@ SR = 48000
 AMBIENCES = {"aucune": "Aucune", "vent": "Vent", "pluie": "Pluie", "mer": "Mer", "feu": "Feu", "grondement": "Grondement sourd",
              "nuit": "Nuit, insectes", "ville": "Rumeur de ville", "sousmarin": "Sous l'eau", "espace": "Souffle spatial"}
 
+# La même ambiance, décrite pour le modèle de bruitage.
+PROMPTS = {"vent": "wind blowing over open land, gentle gusts", "pluie": "steady rain falling on leaves and ground", "mer": "ocean waves rolling onto a shore", "feu": "large fire crackling and burning",
+           "grondement": "deep distant earth rumble, low frequency", "nuit": "quiet night with crickets", "ville": "distant city street ambience, traffic and people far away",
+           "sousmarin": "underwater ambience, deep muffled bubbles", "espace": "deep slow evolving drone, vast empty space"}
+
 
 def _band(rng, n, lo, hi, tilt=0.0):
     """Bruit filtré entre lo et hi (Hz), avec une pente spectrale."""

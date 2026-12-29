@@ -1,0 +1,390 @@
+"""Moteur de réalisme : compréhension, essais notés, reprises, mixage, carte louée, bibliothèque. Les générateurs sont remplacés par des images et des sons de test."""
+import http.server
+import json
+import subprocess
+
+import numpy as np
+import pytest
+
+from fdv import audio, config, db, hardware, library, pipeline, registry, remote
+from fdv.engines import cinema, comfy, controle, demande, render, script
+from fdv.engines.voice import ear, narrator, voices
+from fdv.engines.voice.narrator import Narrator, split_at_pauses
+from test_serveur import api, serveur  # noqa: F401
+from test_voix import lancer, projet
+
+DINO = ("Crée-moi un documentaire de 5 minutes sur la disparition des dinosaures, avec une narration française masculine très réaliste, des scènes cinématographiques photoréalistes, "
+        "des environnements préhistoriques crédibles, une musique immersive et des effets sonores naturels.")
+
+
+# --- comprendre ---
+def test_la_demande_de_nico():
+    assert demande.explicit(DINO) == {"duration": 300, "type": "documentaire-histoire", "voice": "homme-documentaire", "style": "photorealiste"}
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("Un TikTok de 45 secondes sur le Titanic, voix de femme", {"duration": 45, "format": "9:16", "voice": "femme-documentaire"}),
+    ("Un documentaire de 2 minutes 30 sur Jupiter", {"duration": 150, "type": "espace"}),
+    ("Raconte les 10 secondes après l'impact de l'astéroïde", {}),
+    ("Une vidéo YouTube d'une minute sur l'affaire du triangle des Bermudes, narrateur grave", {"duration": 60, "format": "16:9", "type": "mystere"}),
+    ("Un court-métrage en noir et blanc, sans musique", {"type": "court-metrage", "style": "noir-blanc", "music": "aucune"}),
+])
+def test_reglages_dits_dans_la_demande(texte, attendu):
+    r = demande.explicit(texte)
+    assert {k: r.get(k) for k in attendu} == attendu
+    if not attendu:
+        assert "duration" not in r
+
+
+def test_un_reglage_choisi_a_la_main_gagne(api):
+    b = api.post("/api/projects", json={"prompt": DINO, "duration": 60}).json()["doc"]["brief"]
+    assert (b["duration"], b["voice"]) == (60, "homme-documentaire")
+    assert api.post("/api/projects", json={"prompt": DINO}).json()["doc"]["brief"]["duration"] == 300
+    assert api.post("/api/projects", json={"prompt": "x", "quality": "magique"}).status_code == 400
+
+
+# --- mise en scène ---
+def test_cadrages_varies_et_mouvements_possibles():
+    sc = [script.new_scene(shot="plan_large", camera="zoom_avant", transition="pixels", place="p") for _ in range(5)] + [script.new_scene(shot="aerien", camera="orbite", place="p")]
+    cinema.direct(sc, [{"id": "p", "inside": True}])
+    assert all(a["shot"] != b["shot"] for a, b in zip(sc, sc[1:]))
+    assert all(s["camera"] in cinema.MOVES[s["shot"]] and s["shot"] != "aerien" for s in sc)
+    assert all(s["transition"] == "coupe" for s in sc[:-1])
+
+
+def test_dialogue_un_plan_par_personnage():
+    s = script.new_scene(visual="Two men in a kitchen", dialogue=[{"who": w, "text": t, "emotion": "neutre"} for w, t in (("a", "Tu viens ?"), ("a", "Vite."), ("b", "Non."), ("a", "Alors—"))])
+    r = script._one_speaker([s])
+    assert [[l["text"] for l in x["dialogue"]] for x in r] == [["Tu viens ?", "Vite."], ["Non."], ["Alors—"]]
+    assert all(x["characters"] == [x["dialogue"][0]["who"]] for x in r) and len({x["id"] for x in r}) == 3
+
+
+# --- images et plans ---
+@pytest.fixture
+def usine(moteurs, monkeypatch):
+    """Générateurs de test. notes : ce que répond le contrôle, dans l'ordre."""
+    class U:
+        images, plans, finis, notes, prises, absents = [], 0, 0, [], [], set()
+    u = U()
+
+    def image(prompt, fmt, seed, dest, ctx=None, refs=()):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        audio.ffmpeg(["-f", "lavfi", "-i", f"testsrc2=s=216x384,hue=h={seed % 360}", "-frames:v", 1, dest])
+        u.images.append((prompt, seed, len(refs)))
+        return {"seconds": .1, "vram_mb": 1, "engine": "z_image"}
+
+    def clip(prompt, fmt, seed, src, dest, ctx=None):
+        u.plans += 1
+        audio.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=96x160:r=16", "-frames:v", 81, "-c:v", "libx264", dest])
+        return {"seconds": .1, "vram_mb": 1}
+
+    def polish(src, fps, dest, ctx=None):
+        u.finis += 1
+        audio.ffmpeg(["-i", src, "-vf", f"scale=192:320,framerate={fps * 2}", "-frames:v", 161, "-c:v", "libx264", dest])
+        return {"seconds": .1, "vram_mb": 1, "engine": "relayvsr+rife"}
+
+    def son(prompt, seconds, *a, **k):
+        dest = a[1]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        audio.save(dest.with_suffix(".wav"), .4 * np.random.default_rng(1).normal(size=(int(seconds * 48000), 2)).clip(-1, 1))
+        audio.ffmpeg(["-i", dest.with_suffix(".wav"), dest])
+        return {"seconds": .1, "vram_mb": 1, "engine": "sfx"}
+    note = lambda n: {"score": n, "defects": [] if n >= 7 else [{"kind": "mains", "where": "", "detail": "six doigts", "severity": 3}], "fix": "" if n >= 7 else "hand with five fingers", "tech": [], "seen": "", "realism": 8, "matches": True}
+    monkeypatch.setitem(render.FORMATS, "9:16", (270, 480))
+    monkeypatch.setattr(comfy, "ready", lambda p: (p not in u.absents, "absent"))
+    for k, f in {"image": image, "clip": clip, "polish": polish, "sound": son, "music": son}.items():
+        monkeypatch.setattr(comfy, k, f)
+    monkeypatch.setattr(controle, "available", lambda: (True, ""))
+    monkeypatch.setattr(controle, "review_image", lambda *a, **k: note(u.notes.pop(0) if u.notes else 9))
+    monkeypatch.setattr(controle, "review_clip", lambda *a, **k: note(u.prises.pop(0) if u.prises else 9))
+    return u
+
+
+def prepare(quality="equilibre", **kw):
+    pid = projet()
+    db.edit_project(pid, lambda d: d["brief"].update(quality=quality, **kw))
+    return pid
+
+
+def plans(pid):
+    return db.get_project(pid)["doc"]["scenes"]
+
+
+def test_seule_l_image_ratee_est_refaite(usine):
+    pid = prepare("cinema")
+    n = len(plans(pid))
+    usine.notes = [3, 4, 2] + [9, 8, 7] * (n - 1) + [5, 9, 6]
+    lancer("generate", pid)
+    s = plans(pid)
+    assert s[0]["assets"]["image"]["score"] == 9 and len(s[0]["assets"]["image"]["tries"]) == 6
+    assert all(len(x["assets"]["image"]["tries"]) == 3 for x in s[1:]) and len(usine.images) == 3 * n + 3
+    assert all("five fingers" in p for p, *_ in usine.images[-3:]) and "five fingers" not in usine.images[0][0]
+    assert len({seed for _, seed, _ in usine.images[-3:]} | {usine.images[k][1] for k in range(3)}) == 6
+    q = db.get_project(pid)["doc"]["quality"]
+    assert any("Meilleure image choisie" in x["text"] for x in q["fixed"]) and q["score"] >= 5, q
+
+
+def test_relancer_ne_refait_rien(usine):
+    pid = prepare("cinema")
+    assert lancer("generate", pid)["status"] == "done"
+    avant = len(usine.images), usine.plans, usine.finis
+    j = lancer("generate", pid)
+    assert j["status"] == "done", j["error"]
+    assert (len(usine.images), usine.plans, usine.finis) == avant
+
+
+def test_plan_rate_deux_fois_remplace_par_l_image(usine):
+    pid = prepare("cinema")
+    n = len(plans(pid))
+    usine.prises = [2] + [9] * (n - 1) + [3]
+    j = lancer("generate", pid)
+    assert j["status"] == "done", j["error"]
+    a = plans(pid)[0]["assets"]
+    assert a["clip"] is None and a["clip_refused"]["score"] == 3
+    assert all(s["assets"]["clip"] for s in plans(pid)[1:]) and usine.finis == usine.plans - 2 * (usine.plans // (n + 1))
+    fixed = db.get_project(pid)["doc"]["quality"]["fixed"]
+    assert any("remplacé par une image" in x["text"] and x["scene"] == 0 for x in fixed)
+    fait = usine.plans
+    lancer("generate", pid)
+    assert usine.plans == fait                       # le plan refusé n'est pas retenté à chaque relance
+
+
+def test_controle_absent_dit_et_jamais_compte_bon(usine, monkeypatch):
+    monkeypatch.setattr(controle, "available", lambda: (False, "Ollama n'est pas démarré."))
+    pid = prepare("ultra")
+    assert lancer("generate", pid)["status"] == "done"
+    d = db.get_project(pid)["doc"]
+    assert len(usine.images) == len(d["scenes"])       # sans juge, un seul essai
+    assert any("pas été contrôlées" in w for w in d["warnings"])
+    assert any(x["level"] == "inconnu" and x["area"] == "Image" for x in d["quality"]["items"])
+
+
+def test_choisir_un_autre_essai(usine, api):  # noqa: F811
+    pid = prepare("equilibre")
+    usine.notes = [9, 8]
+    lancer("image", pid, scene=plans(pid)[0]["id"])
+    im = plans(pid)[0]["assets"]["image"]
+    r = api.post(f"/api/projects/{pid}/scenes/{plans(pid)[0]['id']}/try", json={"n": 1}).json()["doc"]["scenes"][0]
+    assert r["assets"]["image"]["file"] == im["tries"][1]["file"] != im["file"] and not r["stale_image"]
+    assert api.post(f"/api/projects/{pid}/scenes/{plans(pid)[0]['id']}/try", json={"n": 9}).status_code == 400
+
+
+def test_prolongement_sans_image_en_double(maison):
+    f = []
+    for k in range(3):
+        f.append(maison / f"{k}.mp4")
+        audio.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=64x64:r=16", "-frames:v", 20, "-c:v", "libx264", f[-1]])
+    out = pipeline._glue(f, maison / "x.mp4", 1, 16)
+    n = subprocess.run([config.tool("ffprobe"), "-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout
+    assert int(n.strip().strip(",")) == 58
+
+
+@pytest.mark.parametrize("camera", ["travelling_arriere", "travelling_lateral", "orbite", "mise_au_point"])
+def test_nouveaux_mouvements(maison, camera):
+    src = maison / "a.png"
+    audio.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=640x360", "-frames:v", 1, src])
+    render.render_shot(src, maison / "o.mp4", frames=45, size=(320, 180), camera=camera, grade=None)
+    x = controle._frames(maison / "o.mp4", 160)
+    assert len(x) == 45 and np.abs(x[0] - x[-1]).mean() > 2
+
+
+# --- son ---
+def test_voix_protegee_du_fond(usine):
+    pid = prepare("rapide", ambience_volume=1.0)
+    db.edit_project(pid, lambda d: [s.update(ambience="pluie", sounds=[{"what": "thunder", "when": "milieu"}], ambience_volume=3.0) for s in d["scenes"]])
+    j = lancer("generate", pid)
+    assert j["status"] == "done", j["error"]
+    d = db.get_project(pid)["doc"]
+    base = pipeline.folder(pid)
+    lay, work = render.layout(d), config.HOME / "w"
+    work.mkdir()
+    ok, mix = render.mix_tracks(d, lay, base, work, sum(x["duration"] for x in lay), [0] * 9)
+    assert ok and mix["lowered"] and all(x["margin"] >= render.MARGIN - .6 for x in mix["lines"])
+    amb, voix = audio.decode(work / "ambiances.wav"), audio.decode(work / "voix.wav")
+    l = d["scenes"][0]["assets"]["voice"]["lines"][0]
+    u, v = (int((lay[0]["voice_at"] + l[k]) * audio.SR) for k in ("start", "end"))
+    assert 20 * np.log10(render._rms(voix[u:v]) / render._rms(amb[u:v])) > render.MARGIN - 1      # mesuré sur les fichiers, pas sur le calcul
+    assert [x["when"] for x in d["scenes"][0]["assets"]["sounds"]] == ["milieu"] and d["scenes"][0]["assets"]["bed"]
+
+
+def test_bruitages_absents_dits(usine):
+    usine.absents = {"sfx"}
+    pid = prepare("rapide")
+    db.edit_project(pid, lambda d: d["scenes"][0].update(ambience="vent"))
+    lancer("generate", pid)
+    assert any("Stable Audio" in w for w in db.get_project(pid)["doc"]["warnings"])
+
+
+# --- voix ---
+def parole(mots, silence=.4):
+    """Suite de sons séparés par des silences : durées en secondes."""
+    x = []
+    for m in mots:
+        x += [.3 * np.sin(np.arange(int(m * 48000)) / 20), np.zeros(int(silence * 48000))]
+    return np.concatenate(x[:-1]).astype("float32")
+
+
+def test_coupe_dans_les_silences():
+    x = parole([2, 1, 3])
+    c = split_at_pauses(x, ["a" * 20, "b" * 10, "c" * 30])
+    assert len(c) == 3 and c[0][0] == 0 and c[-1][1] == len(x)
+    assert 2.0 <= c[1][0] / 48000 <= 2.4 and 3.4 <= c[2][0] / 48000 <= 3.8
+    assert split_at_pauses(parole([6]), ["a" * 20, "b" * 20]) is None
+
+
+def test_paragraphe_d_un_souffle_ou_phrase_par_phrase(moteurs, maison, monkeypatch):
+    faux = {"ok": True}
+    entendu = {}
+
+    def dire(self, e, text, out, **kw):
+        phr = narrator.sentences(text)
+        audio.save(out, parole([.05 * len(p) for p in phr]))
+        entendu["textes"] = phr
+        entendu.setdefault("dits", []).append(text)
+        self.stats.append({"engine": e.id, "took": 0, "seconds": 1, "vram_mb": 0})
+        return {"rtf": 1}
+    monkeypatch.setattr(Narrator, "_speak", dire)
+    n = Narrator()
+    n.reference("homme-documentaire")
+    n.check_ear = True
+    phrases = ["La pluie tombe sur la plaine.", "Le troupeau avance lentement.", "Un orage approche."]
+
+    def lire(path):
+        k = path.stem.split("-")
+        return (phrases[int(k[1])] if len(k) == 2 else entendu["textes"][0]) if faux["ok"] or len(k) == 1 else "rien à voir"
+    monkeypatch.setattr(ear, "transcribe", lire)
+    entendu["dits"] = []
+    r = n.scene(maison / "v", " ".join(phrases), "homme-documentaire")
+    assert entendu["dits"] == [" ".join(phrases)] and [l["text"] for l in r["lines"]] == phrases
+    assert all(b["start"] - a["end"] > .3 for a, b in zip(r["lines"], r["lines"][1:]))
+    faux["ok"], entendu["dits"] = False, []
+    r = n.scene(maison / "w", " ".join(phrases), "homme-documentaire")
+    assert entendu["dits"][-3:] == phrases and len(r["lines"]) == 3
+
+
+def test_ton_enregistre_une_fois_et_reste_la_meme_personne(moteurs, maison, monkeypatch):
+    n = Narrator()
+    n.reference("homme-documentaire")
+    n.check_ear = True
+    pareil = {"v": .8}
+    monkeypatch.setattr(ear, "transcribe", lambda p: voices.TONE_TEXT["grave"])
+    monkeypatch.setattr(ear, "fingerprint", lambda p: np.array([1.0, 0]) if "reference" in str(p) else np.array([pareil["v"], 0]))
+    e = n.engine()
+    f, texte = n.tone(e, "homme-documentaire", "grave")
+    fait = len(moteurs.demandes())
+    assert f.exists() and texte == voices.TONE_TEXT["grave"] and n.tone(e, "homme-documentaire", "grave")[0] == f and len(moteurs.demandes()) == fait
+    pareil["v"] = .1                                # une autre personne : refusé
+    monkeypatch.setattr(ear, "transcribe", lambda p: voices.TONE_TEXT["peur"])
+    assert n.tone(e, "homme-documentaire", "peur") is None
+
+
+def test_chaque_personnage_a_sa_voix(moteurs):
+    assert len(set(script.cast(["homme", "homme", "homme", "femme"], "homme-documentaire")) | {"homme-documentaire"}) == 5
+    pid = projet()
+
+    def f(d):
+        d["script"]["characters"] = [{"id": "a", "name": "A", "look": "", "voice": "homme-jeune"}, {"id": "b", "name": "B", "look": "", "voice": "femme"}]
+        d["scenes"][0].update(narration="", dialogue=[{"who": "a", "text": "Tu m'écoutes—", "emotion": "neutre"}, {"who": "b", "text": "Non.", "emotion": "colere"}])
+    db.edit_project(pid, f)
+    assert lancer("voices", pid)["status"] == "done"
+    l = plans(pid)[0]["assets"]["voice"]["lines"]
+    assert [(x["who"], x["voice"]) for x in l] == [("a", "homme-jeune"), ("b", "femme")]
+    assert l[1]["start"] < l[0]["end"] + .05          # la réplique coupe la parole
+    from fdv.server import project
+    assert not project(pid)["doc"]["scenes"][0]["stale_voice"]
+
+
+# --- contrôle ---
+def test_mesures_sans_ia(maison):
+    def image(expr, f):
+        audio.ffmpeg(["-f", "lavfi", "-i", expr, "-frames:v", 1, maison / f])
+        return controle.measure_image(maison / f)
+    assert image("color=black:s=640x360", "n.png") == ["Image noire"]
+    assert image("testsrc2=s=640x360", "b.png") == []
+    assert "Image floue" in image("testsrc2=s=640x360,gblur=sigma=25", "f.png")
+    audio.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=160x90:r=16", "-frames:v", 40, maison / "v.mp4"])
+    assert controle.measure_clip(maison / "v.mp4") == []
+    audio.ffmpeg(["-loop", 1, "-i", maison / "b.png", "-r", 16, "-frames:v", 40, "-pix_fmt", "yuv420p", maison / "g.mp4"])
+    assert "Plan figé" in controle.measure_clip(maison / "g.mp4")
+
+
+def test_note_severe_sur_un_defaut_majeur():
+    r = {"defects": [], "matches": True, "realism": 8}
+    grave = {**r, "defects": [{"kind": "mains", "severity": 3}]}
+    assert controle.score(r) == 10 and controle.score(grave) < controle.PASS and controle.score({**r, "matches": False}) < controle.PASS
+    dessin = {**r, "realism": 0, "defects": [{"kind": "artificiel", "severity": 3}]}
+    assert controle.score(dessin, photo=False) == 10 and controle.score(dessin) < 5
+
+
+# --- moteurs, carte louée ---
+@pytest.fixture
+def louee():
+    vus = []
+    have = {f["dest"] for f in registry.BY_ID["z_image"]["files"] + registry.BY_ID["wan22_14b_hd"]["files"]}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            vus.append((self.path, self.headers.get("Authorization")))
+            ok = self.headers.get("Authorization") == "Bearer " + config.load()["comfy_token"] and config.load()["comfy_token"]
+            o = ({"devices": [{"type": "cuda", "name": "cuda:0 NVIDIA GeForce RTX 4090 : cudaMallocAsync", "vram_total": 24 * 2 ** 30}]} if self.path.endswith("system_stats")
+                 else [d.split("/", 1)[1] for d in have if d.startswith(self.path.split("/")[-1] + "/")])
+            self.send_response(200 if ok else 401)
+            self.end_headers()
+            self.wfile.write(json.dumps(o).encode() if ok else b"")
+
+        def log_message(self, *_):
+            pass
+    s, url = serveur(H)
+    comfy._seen = (0.0, "", None)
+    yield url, vus
+    s.shutdown()
+    comfy._seen = (0.0, "", None)
+
+
+def test_carte_louee(api, louee, monkeypatch):  # noqa: F811
+    url, vus = louee
+    monkeypatch.setattr(hardware, "gpu", lambda: {"name": "RTX 3060", "vram_total": 12288, "vram_used": 0, "vram_free": 12288})
+    assert not comfy.remote() and api.put("/api/settings", json={"remote": True}).status_code == 400
+    s = api.post("/api/remote/script", json={"packs": ["z_image", "wan22_14b_hd"]}).json()["script"]
+    jeton = config.load()["comfy_token"]
+    assert len(jeton) > 30 and jeton in s
+    api.put("/api/settings", json={"comfy_url": url + "/", "comfy_token": "volé"})
+    assert not vus and comfy._auth() == {}                             # enregistrée mais pas activée : aucun appel
+    r = api.put("/api/settings", json={"remote": True}).json()
+    assert r["comfy_token"] is True and jeton not in json.dumps(r) and config.load()["comfy_token"] == jeton
+    e = api.get("/api/remote").json()
+    assert e["ok"] and "4090" in e["name"] and set(e["packs"]) == {"z_image", "wan22_14b_hd"}
+    t = {x["id"]: x for x in api.get("/api/engines").json()["tasks"]}
+    hd = next(x for x in t["video"]["engines"] if x["id"] == "wan22_14b_hd")
+    assert hd["ok"] and hd["fits"] and hd["where"] == "carte louée"
+    api.put("/api/settings", json={"remote": False})
+    hd = next(x for x in {x["id"]: x for x in api.get("/api/engines").json()["tasks"]}["video"]["engines"] if x["id"] == "wan22_14b_hd")
+    assert not hd["ok"] and not hd["fits"] and "24 Go" in hd["too_big"]
+    assert api.put("/api/settings", json={"comfy_url": "ftp://x"}).status_code == 400 and api.put("/api/settings", json={"video_engine": "sora"}).status_code == 400
+
+
+def test_script_de_location_correct(maison):
+    s = remote.script([p["id"] for p in remote.packs()])
+    assert subprocess.run(["bash", "-n"], input=s, text=True, capture_output=True).returncode == 0
+    code = s.split("<<'FIN'\n")[1].split("\nFIN")[0]
+    compile(code, "garde", "exec")
+
+
+# --- bibliothèque ---
+def test_personnage_reutilise_dans_une_autre_video(api, maison):  # noqa: F811
+    a = api.post("/api/projects", json={"prompt": "x"}).json()["id"]
+    c = api.patch(f"/api/projects/{a}", json={"script": {"characters": [{"name": "Léa", "look": "red hair", "voice": "femme-jeune"}]}}).json()["doc"]["script"]["characters"][0]
+    png = maison / "p.png"
+    audio.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=64x64", "-frames:v", 1, png])
+    envoi = lambda **k: api.post(f"/api/projects/{a}/import", data={"kind": "character", "character": c["id"], **k}, files={"file": ("p.png", png.read_bytes())})
+    assert envoi().status_code == 400 and envoi(consent="oui").status_code == 200
+    x = api.post("/api/library", json={"project": a, "kind": "personnage", "item": c["id"]}).json()
+    api.post("/api/library", json={"project": a, "kind": "personnage", "item": c["id"]})
+    assert len(api.get("/api/library").json()) == 1
+    x = api.get("/api/library").json()[0]
+    p = api.post("/api/projects", json={"prompt": "y", "library": [x["id"]]}).json()
+    n = p["doc"]["script"]["characters"][0]
+    assert (n["name"], n["voice"], n["consent"]["accord"]) == ("Léa", "femme-jeune", True) and (pipeline.folder(p["id"]) / n["ref"]).exists()
+    api.delete(f"/api/library/{x['id']}")
+    assert library.listing() == [] and (pipeline.folder(p["id"]) / n["ref"]).exists()
+    assert script._merge([n], [{"name": "léa"}, {"name": "Paul"}])[1:] == [{"name": "Paul"}]
