@@ -11,6 +11,7 @@ from .voice.textfr import sentences
 NEVER_TRUE = {"film", "court-metrage", "histoire", "publicite", "commercial", "musical", "gaming"}
 MONTHS = "janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split()
 RULES = """Tout ce qui est dit doit être vrai et se trouver dans les sources. Si une information manque, ne la dis pas : n'invente rien pour combler un vide, ni cause, ni sentiment, ni détail, ni transition trompeuse.
+Raconte avec tes propres mots, comme on raconte à voix haute : ne recopie jamais une phrase d'une source, et ne récite pas une fiche. Choisis les faits qui surprennent, touchent ou font voir la scène, et relie-les dans l'ordre où ils se sont passés.
 Ne prête aucune parole ni pensée à une personne réelle. Une hypothèse est dite comme une hypothèse, un désaccord entre sources est dit comme un désaccord, et une date remplace « hier » ou « récemment ».
 Dans les images, montre des lieux, des objets et des gestes. Une personne réelle et récente n'est jamais nommée ni montrée de face : silhouette, dos ou mains seulement. """
 
@@ -72,8 +73,12 @@ def investigate(brief, ctx) -> tuple[list[dict], list[str]]:
         raise UserError("Les pages trouvées ne parlent pas de ton sujet, donc rien n'a été écrit. Précise le sujet, ou colle un ou deux liens d'articles.")
     if len({s["site"] for s in keep}) == 1 and keep[0]["kind"] != "encyclopedie":
         notes.append("Une seule source a été trouvée : recoupe les faits avant de publier.")
+    room = max(1800, 15000 // len(keep))
     for k, s in enumerate(keep):
         s["id"] = f"S{k + 1}"
+        while len(s["text"]) > room and "\n" in s["text"]:
+            s["text"] = s["text"].rsplit("\n", 1)[0]
+        s["text"] = s["text"][:room]
     return keep, notes
 
 
@@ -91,6 +96,34 @@ def select(brief, got, ctx, most=6) -> list[dict]:
 
 def text(sources) -> str:
     return "\n\n".join(f"[{s['id']}] {s['title']} ({', '.join(x for x in (s.get('site'), s.get('date')) if x)})\n{s['text']}" for s in sources)
+
+
+# --- faits ---
+def facts(brief, sources, ctx) -> list[dict]:
+    """Relevé des faits avant l'écriture, chacun avec sa citation contrôlée. Le scénariste ne voit que cela : il ne peut pas broder sur une page entière."""
+    from .script import S, _arr, _obj
+    out = []
+    for n, s in enumerate(sources):
+        ctx.progress(.07 + .03 * n / len(sources), f"Relevé des faits : {s['title'][:50]}")
+        r = llm.ask_json("Tu es documentaliste. Tu relèves des faits exacts dans une source, sans rien ajouter de tes connaissances.", f"""Sujet de la vidéo : « {brief['prompt']} »
+
+Source : {s['title']} ({', '.join(x for x in (s.get('site'), s.get('date')) if x)})
+{s['text']}
+
+Relève 6 à 14 faits utiles au récit : dates, lieux, chiffres, causes, gestes, matières, conditions, conséquences, détails concrets et étonnants. Un seul fait par ligne.
+« fait » : en français, avec tes mots, compréhensible seul. « citation » : le passage exact de la source qui l'établit, recopié mot pour mot, 5 à 40 mots.""",
+                         _obj(faits=_arr(_obj(fait=S, citation=S), 1, 14)), temperature=.2, check=ctx.check)
+        for f in r["faits"]:
+            if quoted(f["citation"], s["text"]) and not any(_flat(f["citation"]) == _flat(o["quote"]) for o in out):
+                out.append({"id": f"F{len(out) + 1}", "text": f["fait"].strip(), "quote": f["citation"].strip(" «»\""), "source": s["id"]})
+    if not out:
+        raise UserError("Aucun fait précis n'a pu être relevé dans les sources, donc rien n'a été écrit. Précise le sujet, ou colle un ou deux liens d'articles.")
+    return out
+
+
+def sheet(found, sources) -> str:
+    names = {s["id"]: ", ".join(x for x in (s["title"], s.get("site"), s.get("date")) if x) for s in sources}
+    return "\n".join(f"[{k}] {n}\n" + "\n".join(f"  - {f['text']} (« {f['quote']} »)" for f in found if f["source"] == k) for k, n in names.items() if any(f["source"] == k for f in found))
 
 
 # --- preuves ---
@@ -181,10 +214,10 @@ Pour chaque phrase :
                         _obj(verdicts=_arr(_obj(index=I, statut=_enum(["prouve", "sans_fait", "non_prouve"]), preuves=_arr(_obj(source=S, quote=S), hi=2), correction=S), len(rows), len(rows))), temperature=.1, check=ctx.check)["verdicts"]
 
 
-def verify(rows, sources, ctx) -> list[dict]:
+def verify(rows, sources, ctx, found=None) -> list[dict]:
     """Un verdict par phrase : {ok, proofs, fix, why}."""
     from .script import unsupported_numbers
-    by, src, out = {s["id"]: s for s in sources}, text(sources), [{"ok": False, "proofs": [], "fix": "", "why": "Aucune preuve trouvée."} for _ in rows]
+    by, src, out = {s["id"]: s for s in sources}, sheet(found, sources) if found else text(sources), [{"ok": False, "proofs": [], "fix": "", "why": "Aucune preuve trouvée."} for _ in rows]
     for v in _ask(rows, src, ctx):
         k = v["index"]
         if not 0 <= k < len(rows):
@@ -208,9 +241,8 @@ def verify(rows, sources, ctx) -> list[dict]:
     return out
 
 
-def prove(scenes, sources, ctx, rounds=3) -> tuple[list, list[str]]:
+def prove(scenes, sources, ctx, rounds=3, found=None) -> tuple[list, list[str]]:
     """Vérifie, corrige puis retire. Rend les plans dont chaque phrase est prouvée ou n'affirme rien, et les remarques."""
-    before = sum(len(s["narration"].split()) for s in scenes)
     done, cut = {}, []
     for tour in range(rounds):
         rows = list(dict.fromkeys(t for s in scenes for t in sentences(s["narration"]) if t not in done))
@@ -219,7 +251,7 @@ def prove(scenes, sources, ctx, rounds=3) -> tuple[list, list[str]]:
         change = {}
         for i in range(0, len(rows), 8):
             ctx.progress(.84 + .12 * (tour + i / len(rows)) / rounds, f"Preuves : phrase {i + 1} sur {len(rows)}" + (", après correction" if tour else ""))
-            for t, v in zip(rows[i:i + 8], verify(rows[i:i + 8], sources, ctx)):
+            for t, v in zip(rows[i:i + 8], verify(rows[i:i + 8], sources, ctx, found)):
                 if v["ok"]:
                     done[t] = v["proofs"]
                 elif tour < rounds - 1 and v["fix"] and v["fix"] != t:
@@ -231,7 +263,7 @@ def prove(scenes, sources, ctx, rounds=3) -> tuple[list, list[str]]:
             parts = sentences(s["narration"])
             new = " ".join(x for x in (change.get(t, t) for t in parts) if x)
             if new != " ".join(parts):
-                s["corrected"] = "Narration ramenée à ce que disent les sources."
+                s["corrected"], s["moved"] = "Narration ramenée à ce que disent les sources.", True
                 s["narration"] = new
     kept = []
     for s in scenes:
@@ -243,13 +275,99 @@ def prove(scenes, sources, ctx, rounds=3) -> tuple[list, list[str]]:
         s["nature"] = "source" if s["proofs"] else "reconstitution"
         s["checks"] = period_errors(s["narration"]) + [f"Rapporté par une seule rédaction : « {t} »" for t in sentences(s["narration"]) if done.get(t) and _alone(done[t], sources)]
         kept.append(s)
-    after = sum(len(s["narration"].split()) for s in kept)
     if not any(s["proofs"] for s in kept):
         raise UserError("Les sources trouvées ne permettent de prouver aucune phrase, donc rien n'a été gardé. Précise le sujet, ou colle un ou deux liens d'articles.")
-    notes = [f"Phrase retirée, faute de preuve : « {t} »" for t in cut]
-    if after < before * .7:
+    return kept, [f"Phrase retirée, faute de preuve : « {t} »" for t in cut]
+
+
+def _copied(sentence, sources, run=9) -> bool:
+    """Phrase reprise telle quelle : neuf mots de suite identiques à une source."""
+    w = _flat(sentence).split()
+    return any(f" {' '.join(w[i:i + run])} " in f" {_flat(s['text'])} " for s in sources for i in range(len(w) - run + 1))
+
+
+def own_words(scenes, sources, found, ctx):
+    """Une phrase recopiée d'une source est redite autrement. Si la nouvelle phrase n'est plus prouvée, l'ancienne reste."""
+    from .script import S, _arr, _obj
+    rows = [t for s in scenes for t in sentences(s["narration"]) if _copied(t, sources)][:12]
+    if not rows:
+        return
+    r = llm.ask_json("Tu es narrateur de documentaires. Tu redis un fait à voix haute, avec des mots simples, sans rien ajouter ni perdre d'important.",
+                     chr(10).join(f"{k}. {t}" for k, t in enumerate(rows)) + f"\n\nRedis ces {len(rows)} phrases dans l'ordre, avec une autre construction. Une seule idée forte par phrase, 8 à 20 mots.", _obj(textes=_arr(S, len(rows), len(rows))), temperature=.5, check=ctx.check)["textes"]
+    got = verify([x.strip() for x in r], sources, ctx, found)
+    for old, new, v in zip(rows, r, got):
+        if v["ok"] and v["proofs"] and not _copied(new, sources):
+            for s in scenes:
+                if old in sentences(s["narration"]):
+                    s["narration"] = s["narration"].replace(old, new.strip())
+                    s["proofs"] = [p for p in s["proofs"] if p["text"] != old] + [{"text": t, **p} for t in sentences(new) for p in v["proofs"]]
+                    s["cleared"] = [t for t in s["cleared"] if t != old] + sentences(new)
+
+
+def extend(system, scenes, sources, found, want, ctx):
+    """Trop court après vérification : d'autres faits relevés, pas encore racontés, deviennent des plans. Jamais de remplissage."""
+    from .script import I, S, _arr, _obj, new_scene
+    for _ in range(2):
+        told = sum(len(s["narration"].split()) for s in scenes)
+        used = " ".join(_flat(p["quote"]) for s in scenes for p in s["proofs"])
+        left = [f for f in found if _flat(f["quote"]) not in used]
+        need = min(8, round((want - told) / 14), len(left))
+        if told > want * .8 or need < 1:
+            return scenes
+        r = llm.ask_json(system, f"""Récit actuel, plan par plan :
+{chr(10).join(f"{k}. {s['narration']}" for k, s in enumerate(scenes))}
+
+Faits prouvés, pas encore racontés :
+{sheet(left, sources)}
+
+Ajoute {need} plans qui enrichissent ce récit avec ces faits seulement. « apres » : le numéro du plan qui précède (-1 pour ouvrir le récit), pour garder l'ordre des événements.
+« narration » : 10 à 18 mots, qui s'enchaînent avec le plan d'avant. « visual » : ce que l'on voit, en anglais, qui montre exactement ce que dit la narration. « motion » : un mouvement simple, en anglais.""",
+                         _obj(plans=_arr(_obj(apres=I, narration=S, visual=S, motion=S), need, need)), temperature=.5, check=ctx.check)
+        new = []
+        for p in r["plans"]:
+            k = max(0, min(len(scenes) - 1, p["apres"]))
+            base = scenes[k]
+            new.append((p["apres"], new_scene(chapter=base["chapter"], narration=p["narration"].strip(), visual=p["visual"].strip(), motion_prompt=p["motion"].strip(), light=base["light"], place="",
+                                              shot="plan_moyen" if base["shot"] == "plan_large" else "plan_large", ambience=base["ambience"], sounds_old=True)))
+        try:
+            good, _ = prove([s for _, s in new], sources, ctx, 2, found)
+        except UserError:
+            return scenes
+        at = {id(s): a for a, s in new}
+        out = [s for s in good if at[id(s)] < 0]
+        for k, s in enumerate(scenes):
+            out += [s] + [g for g in good if at[id(g)] == k or k == len(scenes) - 1 and at[id(g)] >= len(scenes)]
+        scenes = out
+    return scenes
+
+
+def match_images(system, scenes, ctx):
+    """Une narration corrigée peut ne plus parler de ce que montre l'image : on la redessine d'après le nouveau texte."""
+    from .script import S, _arr, _obj
+    moved = [s for s in scenes if s.pop("moved", False)]
+    for i in range(0, len(moved), 8):
+        part = moved[i:i + 8]
+        r = llm.ask_json(system, "Plans dont la narration vient de changer :\n" + "\n".join(f"{k}. NARRATION : {s['narration']} | IMAGE ACTUELLE : {s['visual']}" for k, s in enumerate(part)) + f"""
+
+Pour chacun des {len(part)} plans, dans l'ordre : l'image en anglais qui montre exactement ce que dit la narration : le sujet dont elle parle, son action, son lieu et son moment. Si l'image actuelle convient déjà, recopie-la.""",
+                         _obj(images=_arr(S, len(part), len(part))), temperature=.4, check=ctx.check)
+        for s, v in zip(part, r["images"]):
+            if len(v.strip()) > 20 and v.strip() != s["visual"]:
+                s["visual"], s["sounds_old"] = v.strip(), True
+
+
+def finish(system, script, scenes, sources, found, brief, ctx) -> tuple[list, list[str]]:
+    """Dernière étape du mode vrai : prouver, compléter, redire avec ses mots, accorder les images."""
+    from .script import WORDS_PER_SECOND
+    want = int(brief["duration"]) * WORDS_PER_SECOND * .92
+    scenes, notes = prove(scenes, sources, ctx, 3, found)
+    scenes = extend(system, scenes, sources, found, want, ctx)
+    own_words(scenes, sources, found, ctx)
+    match_images(system, scenes, ctx)
+    prove_title(script, sources, brief, ctx)
+    if sum(len(s["narration"].split()) for s in scenes) < want * .7:
         notes.insert(0, "La vidéo est plus courte que demandé : les sources ne permettent pas d'en dire plus sans inventer. Ajoute des liens pour l'allonger.")
-    return kept, notes
+    return scenes, notes
 
 
 def prove_title(script, sources, brief, ctx):

@@ -273,7 +273,7 @@ def collect(plan, links=(), check=None) -> tuple[list[dict], list[str]]:
             notes.append(f"Ce lien n'a pas pu être lu (page protégée, payante ou absente) : {u[:120]}")
     online = bool(out)
     try:
-        wiki = research.search(plan["fr"], total=3 if plan["recent"] else 5, budget=2500, check=check)
+        wiki = research.search(plan["fr"], total=3 if plan["recent"] else 5, budget=4200, check=check)
         out += [{**s, "kind": "encyclopedie", "date": "", "site": "Wikipédia"} for s in wiki]
         online = True
     except (httpx.HTTPError, KeyError, ValueError):

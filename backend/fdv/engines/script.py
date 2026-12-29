@@ -177,7 +177,8 @@ def shot_seconds(brief) -> float:
 def write(brief, sources, ctx) -> tuple[dict, list]:
     total = max(10, int(brief["duration"]))
     system, factual, true, notes = _system(brief), verite.factual(brief), brief.get("truth") == "vrai", []
-    src = verite.text(sources)
+    found = verite.facts(brief, sources, ctx) if true else []
+    src = verite.sheet(found, sources) if true else verite.text(sources)
     ctx.progress(.08, "Compréhension de la demande")
     intent = demande.analyse(brief, src, ctx)
     sheet, spoken = demande.brief_text(intent), talks(brief)
@@ -273,9 +274,8 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
             sc["checks"] = unsupported_numbers(sc["narration"], sources) + verite.period_errors(sc["narration"])
         _review_sets(system, brief, chars, places, src, ctx)
     if true:
-        scenes, notes = verite.prove(scenes, sources, ctx)
-        verite.prove_title(script, sources, brief, ctx)
-        script["facts"] = []
+        scenes, notes = verite.finish(system, script, scenes, sources, found, brief, ctx)
+        script["facts"] = [{"text": f["text"], "source": f["source"]} for f in found]
     if story:
         script["story"] = story
         notes = [f"À relire, contradiction possible. {x}" for x in fiction.check(system, story, scenes, chars, ctx)]

@@ -57,7 +57,7 @@ def test_phrase_non_prouvee_corrigee_puis_retiree(monkeypatch):
     kept, notes = verite.prove(scenes, SRC, Ctx)
     assert [s["narration"] for s in kept] == ["La nuit est calme. Le Titanic heurte un iceberg le 14 avril 1912."]
     assert kept[0]["proofs"] == [{"text": "Le Titanic heurte un iceberg le 14 avril 1912.", "source": "S1", "quote": "Le Titanic heurte un iceberg le 14 avril 1912"}]
-    assert "plus courte" in notes[0] and any("Napoléon" in n for n in notes)
+    assert any("Napoléon" in n for n in notes)
     assert len(seen) == 2 and "La nuit est calme." not in seen[1]        # une phrase validée n'est pas redemandée
     kept[0]["narration"] += " Il coule en une heure."
     assert verite.pending(kept[0]) == ["Il coule en une heure."]
@@ -177,3 +177,29 @@ def test_decor_mal_traduit_corrige(monkeypatch):
     chars, places = [{"name": "A", "look": "a man in a wool cloak"}], [{"name": "Oppidum", "look": "scattered ceramic craters"}, {"name": "Gardé", "look": "z", "kept": True}]
     script._review_sets("s", {"prompt": "p"}, chars, places, "", Ctx)
     assert places[0]["look"] == "scattered ceramic kraters and amphorae" and chars[0]["look"] == "a man in a wool cloak" and places[1]["look"] == "z"
+
+
+def test_faits_sans_citation_reelle_ecartes(monkeypatch):
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"faits": [{"fait": "Il heurte un iceberg.", "citation": "heurte un iceberg le 14 avril 1912"}, {"fait": "Il est rose.", "citation": "sa coque est peinte en rose vif"}]})
+    f = verite.facts({"prompt": "Titanic"}, SRC, Ctx)
+    assert [x["text"] for x in f] == ["Il heurte un iceberg."] and "[S1] Titanic" in verite.sheet(f, SRC)
+
+
+def test_phrase_recopiee_redite_ou_gardee(monkeypatch):
+    phrase = "Le Titanic heurte un iceberg le 14 avril 1912 à 23 h 40."
+    assert verite._copied(phrase, SRC) and not verite._copied("Le 14 avril 1912, un iceberg déchire la coque.", SRC)
+    for ok, attendu in ((True, "Ce 14 avril 1912, le paquebot percute un iceberg."), (False, phrase)):
+        monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"textes": ["Ce 14 avril 1912, le paquebot percute un iceberg."]})
+        monkeypatch.setattr(verite, "verify", lambda *a, **k: [{"ok": ok, "proofs": [{"source": "S1", "quote": "q"}], "why": "", "fix": ""}])
+        s = script.new_scene(narration=phrase, proofs=[{"text": phrase, "source": "S1", "quote": "q"}], cleared=[phrase])
+        verite.own_words([s], SRC, [], Ctx)
+        assert s["narration"] == attendu and s["proofs"][0]["text"] == attendu and not verite.pending(s)
+
+
+def test_recit_trop_court_complete_par_des_faits(monkeypatch):
+    found = [{"id": "F1", "text": "a", "quote": "heurte un iceberg le 14 avril 1912", "source": "S1"}, {"id": "F2", "text": "b", "quote": "Entre 1 490 et 1 520 personnes périssent", "source": "S1"}]
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"plans": [{"apres": 0, "narration": "Près de 1 500 personnes meurent dans cette nuit glaciale, au milieu de l'Atlantique Nord.", "visual": "Lifeboats", "motion": "m"}]})
+    monkeypatch.setattr(verite, "prove", lambda s, *a: ([x.update(proofs=[{"text": "t", "source": "S1", "quote": found[1]["quote"]}]) or x for x in s], []))
+    s = [script.new_scene(narration="Le Titanic heurte un iceberg.", proofs=[{"text": "t", "source": "S1", "quote": found[0]["quote"]}]), script.new_scene(narration="Il coule.", proofs=[])]
+    out = verite.extend("s", s, SRC, found, 34, Ctx)
+    assert [x["narration"].split()[0] for x in out] == ["Le", "Près", "Il"]
