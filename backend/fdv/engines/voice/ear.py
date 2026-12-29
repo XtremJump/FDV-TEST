@@ -59,3 +59,19 @@ def fingerprint(path) -> np.ndarray:
 
 def similarity(a, b) -> float:
     return float(np.dot(a, b))
+
+
+def pitch(path) -> float:
+    """Hauteur médiane de la voix en Hz (autocorrélation), 0 si rien n'est voisé."""
+    x, sr, n = audio.decode(path, sr=16000), 16000, 1024
+    loud, found = np.sqrt((x ** 2).mean()) if len(x) else 0, []
+    for i in range(0, len(x) - n, 512):
+        f = x[i:i + n] - x[i:i + n].mean()
+        if np.sqrt((f ** 2).mean()) < loud * .6:
+            continue
+        r = np.fft.irfft(np.abs(np.fft.rfft(f * np.hanning(n), 2 * n)) ** 2)[:n]
+        lo, hi = sr // 400, sr // 60
+        k = lo + int(np.argmax(r[lo:hi]))
+        if r[k] > .4 * r[0]:
+            found.append(sr / k)
+    return float(np.median(found)) if len(found) > 5 else 0.0

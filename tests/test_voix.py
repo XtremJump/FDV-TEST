@@ -172,3 +172,18 @@ def test_faute_de_genre_refaite_puis_ton_neutre(moteurs, maison, monkeypatch):
     assert r["takes"] == 3 and not r["doubt"] and r["wer"] == 0
     styles = [d["style"] for d in moteurs.demandes()[-3:]]
     assert styles[0] and styles[1] and not styles[2]     # deux essais avec l'émotion, puis la diction la plus sûre
+
+
+def test_voix_d_homme_trop_aigue_ecartee(moteurs, maison, monkeypatch):
+    import numpy as np
+    from fdv.engines.voice import ear
+    t = np.arange(48000 * 2) / 48000
+    for hz in (110, 220):
+        audio.save(maison / f"{hz}.wav", (.2 * sum(np.sin(2 * np.pi * hz * k * t) / k for k in range(1, 6))).astype("float32"))
+        assert abs(ear.pitch(maison / f"{hz}.wav") - hz) < 8
+    n = Narrator()
+    n.check_ear = True
+    monkeypatch.setattr(ear, "transcribe", lambda _: voices.REF_TEXT)
+    monkeypatch.setattr(ear, "pitch", lambda f: 120 if "essai-2" in str(f) else 240)
+    assert n.reference("homme-jeune")["chosen"] == 2
+    assert n.reference("femme")["chosen"] == 1

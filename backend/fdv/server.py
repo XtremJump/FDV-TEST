@@ -330,6 +330,7 @@ def _rows(rows, keys):
 def edit_scene(pid, sid, b: dict = Body()):
     def f(d):
         s = db.scene_of(d, sid)
+        before = s["visual"]
         for k, v in b.items():
             if k not in FIELDS or not isinstance(v, FIELDS[k]):
                 raise UserError(f"Réglage de plan incorrect : {k}")
@@ -339,6 +340,10 @@ def edit_scene(pid, sid, b: dict = Body()):
             elif k == "sounds":
                 v = [x | {"when": x["when"] if x["when"] in script.MOMENTS else "continu"} for x in _rows(v, ("what", "when"))]
             s[k] = v
+        if {"ambience", "sounds"} & set(b):
+            s["sounds_old"] = False
+        elif "visual" in b and b["visual"].strip() != before.strip():
+            s["sounds_old"] = True         # l'ambiance et les bruits seront revus d'après la nouvelle image
         if {"visual", "shot", "light", "characters", "place"} & set(b):
             s["fix"] = ""                  # correction prévue pour l'ancienne image
             for a in ("image", "clip"):

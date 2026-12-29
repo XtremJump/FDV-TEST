@@ -467,3 +467,27 @@ def test_contrechamp_decrit_celui_qui_repond():
     s = script.new_scene(visual="Thomas leans in close", characters=["a", "b"], dialogue=[{"who": w, "text": "Non.", "emotion": "colere"} for w in "ab"])
     r = script._one_speaker([s], [{"id": "a", "name": "Thomas"}, {"id": "b", "name": "Léon"}])
     assert r[0]["visual"] == "Thomas leans in close" and r[1]["visual"].startswith("Léon speaks, alone") and "Thomas" not in r[1]["visual"]
+
+
+def test_plan_trop_long_coupe_en_deux_cadrages():
+    a = "Le soleil se lève sur la plaine immense et les troupeaux avancent vers le fleuve."
+    b = "Personne ne sait encore que le ciel va bientôt changer pour toujours au-dessus d'eux."
+    r = script._short([script.new_scene(narration=f"{a} {b}", shot="plan_large", visual="x"), script.new_scene(narration=a, visual="y")])
+    assert [s["narration"] for s in r] == [a, b, a]
+    assert r[0]["shot"] == "plan_large" and r[1]["shot"] == "plan_moyen" and len({s["id"] for s in r}) == 3
+
+
+def test_sons_revus_quand_l_image_change(monkeypatch):
+    seen = []
+    feu, calme = [script.new_scene(visual="Sleeping mammals", ambience="feu", sounds_old=x) for x in (True, False)]
+    d = {"scenes": [feu, calme], "brief": {}}
+    monkeypatch.setattr(pipeline, "doc_of", lambda pid: d)
+    monkeypatch.setattr(pipeline, "patch_scene", lambda pid, sid, f: f(next(s for s in d["scenes"] if s["id"] == sid)))
+    monkeypatch.setattr(pipeline.llm, "available", lambda: (True, ""))
+    monkeypatch.setattr(script, "sounds_for", lambda sc, brief, check=None: seen.append(len(sc)) or [{"ambience": "nuit", "sounds": []}])
+
+    class C:
+        check = staticmethod(lambda: None)
+        progress = staticmethod(lambda *x: None)
+    pipeline._match_sounds(C, "p")
+    assert seen == [1] and (feu["ambience"], feu["sounds_old"]) == ("nuit", False) and calme["ambience"] == "feu"

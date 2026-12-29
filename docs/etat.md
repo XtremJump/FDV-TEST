@@ -23,6 +23,8 @@
   - RelayVSR ×2 et RIFE : 33 images traitées en 90,6 s et 3 s sur processeur.
   - Carte louée : envoi, calcul et retour avec un vrai ComfyUI protégé par mot de passe, sur la même machine. Sans mot de passe, tout est refusé.
 - Reprises, replis, mixage, rapport et bibliothèque : tests automatiques avec des générateurs de remplacement.
+- Deuxième version du même documentaire : 23,6 s, 5 plans animés sur 5, narration retranscrite sans faute depuis la vidéo finale.
+- Les 15 voix fournies, créées par VoxCPM2 sur ce PC : au plus 8 % d'écart à la relecture, hauteur conforme au genre annoncé.
 
 ## Pas encore vérifié
 
@@ -41,7 +43,7 @@
 - Une RTX 3060 ne donne pas une vidéo impossible à distinguer d'un tournage sur tous les plans.
 - La relecture automatique repère les mots faux et les fautes de genre, pas l'accent ni le manque de naturel : il faut écouter.
 - Wan 2.2 14B calcule en 832 × 480 : les plans vidéo sont doublés par RelayVSR, puis agrandis à l'export. L'export 4K est aussi un agrandissement.
-- Pendant les plans vidéo, la mémoire vive libre est descendue à 0,9 Go sur 32 : il faut fermer les gros logiciels avant de générer.
+- Mémoire vive pendant les plans vidéo, sur 32 Go : 0,1 à 0,9 Go libres au plus bas avant la 0.1.6, 5,2 Go depuis (« --cache-none »), avec le même temps de calcul de 6 min 10 s. Mesuré sur un seul plan ; plusieurs plans à la suite restent à vérifier.
 - Les voix légères n'ont ni émotion ni clonage.
 - La vérification des faits repose sur Wikipédia : une relecture humaine reste nécessaire.
 - La musique « nappe » et les ambiances sont calculées par le logiciel, sans IA.

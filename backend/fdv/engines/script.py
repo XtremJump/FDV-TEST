@@ -190,6 +190,7 @@ Fiche de la demande, à respecter point par point :
 {sheet}
 {_given(brief)}
 Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière conclut. Les durées (seconds) font {total} au total.
+« title » : un vrai titre de film, 2 à 6 mots, évocateur, sans le type de vidéo (« documentaire », « immersif »…) et sans recopier la demande.
 « look » : identité visuelle commune en anglais (palette, lumière, texture), sans sujet précis ni matériel de tournage, 20 mots maximum.
 « music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
 « characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, visage, cheveux, tenue). Liste vide sinon.
@@ -266,7 +267,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     _cover(system, intent, scenes, ctx)
     for sc in scenes:
         _framing(sc)
-    scenes = _one_speaker(scenes, chars)
+    scenes = _short(_one_speaker(scenes, chars))
     cinema.direct(scenes, places)
     return script, scenes
 
@@ -280,6 +281,23 @@ def _given(brief) -> str:
 def _merge(kept, new):
     have = {x["name"].lower() for x in kept}
     return list(kept) + [x for x in new if x["name"].lower() not in have]
+
+
+def _short(scenes):
+    """Un plan trop long pour une seule prise est coupé entre deux phrases, avec un autre cadrage : c'est un vrai montage, et l'image ne se dégrade pas."""
+    out = []
+    for s in scenes:
+        parts = sentences(s["narration"])
+        if s["dialogue"] or len(parts) < 2 or len(s["narration"].split()) / WORDS_PER_SECOND <= 6.5:
+            out.append(s)
+            continue
+        m = min(range(1, len(parts)), key=lambda k: abs(len(" ".join(parts[:k])) - len(" ".join(parts[k:]))))
+        out.append({**s, "narration": " ".join(parts[:m]), "transition": "coupe"})
+        out.append({**s, "id": new_id(), "assets": {}, "narration": " ".join(parts[m:]), "sounds": [x for x in s["sounds"] if x["when"] == "continu"],
+                    "shot": "plan_moyen" if s["shot"] in cinema.WIDE else "plan_large"})
+    for k, s in enumerate(out):
+        s["seed"] = k + 1
+    return out
 
 
 def _spoken(shots) -> int:
@@ -410,8 +428,23 @@ Pour chacune : le numéro du plan, le problème en une phrase, la narration corr
         for e in r["errors"]:
             if 0 <= e["index"] < len(part) and e["narration"].strip():
                 s = part[e["index"]]
+                s["sounds_old"] = e["visual"].strip() not in ("", s["visual"].strip())
                 s["narration"], s["visual"] = e["narration"].strip(), e["visual"].strip() or s["visual"]
                 s["corrected"] = e["problem"]
+
+
+def sounds_for(scenes, brief, check=None) -> list[dict]:
+    """Ambiance et bruits d'après l'image seule, dans l'ordre des plans."""
+    out = []
+    for i in range(0, len(scenes), 10):
+        part = scenes[i:i + 10]
+        out += llm.ask_json(_system(brief), "Voici ce que montrent des plans :\n" + "\n".join(f"{k}. {s['visual']} {s['motion_prompt']}" for k, s in enumerate(part)) + f"""
+
+Pour chacun des {len(part)} plans, dans le même ordre :
+« ambience » : le fond sonore réel du lieu montré ({', '.join(f'{k} = {v}' for k, v in AMBIENCES.items())}). « aucune » si rien ne convient.
+« sounds » : les bruits des actions visibles, en anglais, concrets et isolés, avec leur moment dans le plan. Liste vide si rien ne fait de bruit. Jamais de musique ni de voix.""",
+                            _obj(shots=_arr(_obj(ambience=_enum(AMBIENCES), sounds=_arr(_obj(what=S, when=_enum(MOMENTS)), hi=3)), len(part), len(part))), temperature=.2, check=check)["shots"]
+    return out
 
 
 def unsupported_numbers(text, sources) -> list[str]:

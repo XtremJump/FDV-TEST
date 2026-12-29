@@ -98,7 +98,8 @@ def render_shot(src: Path, out: Path, *, frames, size, camera, grade, speed=1.0,
         need, have = frames / FPS, info["duration"] / max(.1, speed)
         if not have:
             raise UserError(f"La vidéo « {src.name} » est illisible.")
-        k = speed / min(1.35, max(1.0, need / have))
+        # Un ralenti vaut mieux qu'une suite, dont le mouvement peut s'inverser. Les images calculées par RIFE permettent d'aller plus loin.
+        k = speed / min(stretch(info["fps"]), max(1.0, need / have))
         vf = [f"setpts=(PTS-STARTPTS)/{k:.5f}"]
         vf.append(f"minterpolate=fps={FPS}:mi_mode=mci:mc_mode=aobmc:vsbmc=1" if smooth else f"fps={FPS}")
         vf += [f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos", f"crop={w}:{h}", "setsar=1", "unsharp=5:5:0.2:3:3:0" if min(info["width"] or 0, info["height"] or 0) >= 900 else "unsharp=5:5:0.45:3:3:0",
@@ -108,6 +109,10 @@ def render_shot(src: Path, out: Path, *, frames, size, camera, grade, speed=1.0,
     tmp = out.with_name(out.stem + ".tmp.mp4")
     audio.ffmpeg([*pre, "-an", "-vf", ",".join(vf), "-frames:v", frames, *_mezz(), tmp])
     tmp.replace(out)
+
+
+def stretch(fps) -> float:
+    return 1.5 if fps >= 28 else 1.35
 
 
 def _hash(*a):
@@ -238,8 +243,9 @@ def render(doc, folder: Path, out: Path, ctx, *, size, codec="h264", subs=None, 
         vf.insert(-1, "fade=t=in:st=0:d=0.5")
     music = (work / "musique.wav").exists()
     mv = float(b.get("music_volume", .5))
-    fa = ("[1:a]asplit=2[v][cle];[3:a]volume=%.3f,afade=t=in:d=1.5,afade=t=out:st=%.3f:d=2.5[m];"
-          "[m][cle]sidechaincompress=threshold=0.02:ratio=6:attack=60:release=700[md];[v][2:a][md]amix=inputs=3:normalize=0:duration=first[x]"
+    # La musique est d'abord égalisée : sans cela, un crescendo passe par-dessus une phrase courte.
+    fa = ("[1:a]asplit=2[v][cle];[3:a]loudnorm=I=-16:LRA=6:TP=-3,aresample=48000,volume=%.3f,afade=t=in:d=1.5,afade=t=out:st=%.3f:d=2.5[m];"
+          "[m][cle]sidechaincompress=threshold=0.015:ratio=9:attack=30:release=1600[md];[v][2:a][md]amix=inputs=3:normalize=0:duration=first[x]"
           % (mv, max(0, total - 2.6)) if music else "[1:a][2:a]amix=inputs=2:normalize=0:duration=first[x]")
     # loudnorm produit des valeurs invalides sur un silence total (vidéo muette)
     fa += ";[x]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[son]" if audible else ";[x]anull[son]"
@@ -394,8 +400,8 @@ def mix_tracks(doc, lay, folder, work, total, tr):
         music = _loop(audio.decode(folder / m["file"], 2), n)
         music *= min(2.0, .16 / max(1e-5, _rms(music)), .98 / max(1e-5, float(np.abs(music).max())))      # même force d'une musique à l'autre
         audio.save(work / "musique.wav", music)
-    # La musique perd environ 11 dB sous la voix (compresseur de l'encodage) : on en tient compte dans la mesure.
-    under = float(b.get("music_volume", .5)) * 10 ** (-11 / 20)
+    # La musique perd au moins 16 dB sous la voix (compresseur de l'encodage, 20 dB mesurés sous une voix continue) : on en tient compte dans la mesure.
+    under = float(b.get("music_volume", .5)) * 10 ** (-16 / 20)
     gain, lines, lowered = np.ones(n, "float32"), [], []
     for i, s in enumerate(doc["scenes"]):
         worst = 0.0

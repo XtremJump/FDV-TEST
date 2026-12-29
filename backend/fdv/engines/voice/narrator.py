@@ -80,7 +80,11 @@ class Narrator:
         v = voices.get(vid)
         if not v["ready"]:
             scores = self.candidates(vid, 3 if self.check_ear else 1)
-            voices.choose(vid, scores.index(min(scores)) + 1)
+            # À erreurs proches, le timbre doit correspondre au genre annoncé : une voix d'homme trop aiguë est écartée.
+            def rank(k):
+                hz = ear.pitch(voices.candidate(vid, k + 1)) if len(scores) > 1 and v["kind"] == "fournie" else 0
+                return scores[k] + (hz > 165 if v["gender"] == "homme" else 0 < hz < 140)
+            voices.choose(vid, min(range(len(scores)), key=rank) + 1)
             v = voices.get(vid)
         return v
 

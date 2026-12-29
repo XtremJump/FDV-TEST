@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 
 from . import audio, config, db
-from .engines import comfy, controle, render, research, script, synth
+from .engines import comfy, controle, llm, render, research, script, synth
 from .engines.voice import engines as voice_engines
 from .engines.voice import voices
 from .engines.voice.narrator import Narrator
@@ -19,7 +19,7 @@ from .jobs import UserError, handler
 
 BRIEF = {"prompt": "", "mode": "ia", "source_text": "", "duration": 60, "type": "documentaire-histoire", "style": "photorealiste", "voice": "homme-documentaire",
          "speed": 1.0, "pitch": 0.0, "format": "9:16", "quality": "equilibre", "subtitles": "mobile", "research": True, "review": True, "grade": "cinema", "grain": False,
-         "vignette": False, "title_card": True, "outro": "", "music": "ia", "music_volume": .5, "ambience_volume": .35}
+         "vignette": False, "title_card": True, "outro": "", "music": "ia", "music_volume": .4, "ambience_volume": .35}
 QUALITIES = {"rapide": ("Rapide", "Images animées par des mouvements de caméra"),
              "equilibre": ("Équilibré", "Un plan sur trois est une vraie vidéo IA"),
              "cinema": ("Cinéma", "Tous les plans sont de vraies vidéos IA"),
@@ -304,7 +304,8 @@ def clip_plan(doc, s) -> dict:
         parts = max(1, -(-(round(p["duration"] * 25) + 15 - 9) // 72))
         extra = [s["assets"]["voice"]["file"], round(p["voice_at"], 3), round(p["duration"], 2)]
     else:
-        parts, extra = int(max(1, min(3, -(-(p["duration"] + .7) // (comfy.CLIP_SECONDS * 1.35))))), []
+        once = comfy.CLIP_SECONDS * render.stretch(32 if comfy.ready("rife")[0] else 16)       # ce qu'un seul morceau peut couvrir
+        parts, extra = int(max(1, min(3, -(-(p["duration"] + .3) // once)))), []
     return {"engine": engine, "prompt": prompt, "parts": int(parts), "place": p, "talk": talk, "fps": comfy.CLIP_FPS.get(engine, 16),
             "sig": sig(img["file"] if img else "", prompt, doc["brief"]["format"], s["seed"], engine, parts, *extra)}
 
@@ -505,8 +506,20 @@ def do_music(ctx, pid, force=False):
     db.edit_project(pid, lambda x: x.__setitem__("music", {"file": rel, "sig": k, "origin": kind}))
 
 
+def _match_sounds(ctx, pid):
+    """Une image réécrite ne garde pas les sons de l'ancienne : pas de feu qui crépite sous des mammifères endormis."""
+    d = doc_of(pid)
+    old = [s for s in d["scenes"] if s.get("sounds_old")]
+    if not old or not llm.available()[0]:
+        return
+    ctx.progress(0, "Sons accordés aux nouvelles images")
+    for s, r in zip(old, judge(pid, script.sounds_for, old, d["brief"], check=ctx.check) or []):
+        patch_scene(pid, s["id"], lambda x, r=r: x.update(ambience=r["ambience"], sounds=r["sounds"], sounds_old=False))
+
+
 def do_sfx(ctx, pid):
     """Fonds sonores réalistes et bruits des actions visibles. Sans le modèle, les fonds calculés du logiciel servent, et c'est dit."""
+    _match_sounds(ctx, pid)
     d = doc_of(pid)
     if not comfy.ready("sfx")[0]:
         if any(s["ambience"] != "aucune" or s.get("sounds") or s["sfx"].strip() for s in d["scenes"]):
