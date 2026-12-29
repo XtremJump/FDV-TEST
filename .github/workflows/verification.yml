@@ -1,0 +1,76 @@
+name: Vérification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install -r backend/requirements.txt pytest pytest-xdist
+      - run: python -m pytest tests -q -n 4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: L'interface livrée correspond aux sources
+        run: |
+          cd frontend && npm ci && npm run build
+          test -f ../backend/fdv/web/index.html
+  windows:
+    runs-on: windows-latest
+    env:
+      FDV_HOME: ${{ github.workspace }}\donnees
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construire l'installateur
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc installer\fdv-studio.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Installer comme un utilisateur
+        shell: pwsh
+        run: |
+          $p = Start-Process sortie\FDV-Studio-Installation.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log' -Wait -PassThru
+          Get-Content "$env:FDV_HOME\journaux\installation.log" -Encoding utf8
+          if ($p.ExitCode) { exit 1 }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\FDV Studio.lnk")) { throw 'Raccourci absent' }
+      - name: Contrôle et tests avec le Python installé
+        shell: pwsh
+        run: |
+          $d = "$env:LOCALAPPDATA\Programs\FDVStudio"
+          Push-Location "$d\backend"; & "$d\env\Scripts\python.exe" -m fdv --verifier; if ($LASTEXITCODE) { exit 1 }; Pop-Location
+          & "$env:FDV_HOME\moteurs\bin\uv.exe" pip install --python "$d\env\Scripts\python.exe" pytest pytest-xdist
+          $env:PATH = "$env:FDV_HOME\moteurs\ffmpeg\bin;$env:PATH"
+          & "$d\env\Scripts\python.exe" -m pytest tests -q -n 4; if ($LASTEXITCODE) { exit 1 }
+      - name: Démarrer le logiciel par son raccourci
+        shell: pwsh
+        run: |
+          $d = "$env:LOCALAPPDATA\Programs\FDVStudio"
+          $p = Start-Process "$d\env\Scripts\pythonw.exe" '-m fdv --serveur' -WorkingDirectory "$d\backend" -PassThru
+          Start-Sleep 12
+          (Invoke-WebRequest http://127.0.0.1:7865/ -UseBasicParsing).StatusCode
+          (Invoke-RestMethod http://127.0.0.1:7865/api/engines).components | Format-Table id, installed
+          Stop-Process $p
+      - uses: actions/upload-artifact@v4
+        with: { name: FDV-Studio-Installation, path: sortie/*.exe }
+  moteur-voxcpm-windows:
+    # Installe le vrai moteur VoxCPM2 sous Windows, sans carte graphique : vérifie les dépendances, pas les performances.
+    runs-on: windows-latest
+    env:
+      FDV_HOME: ${{ github.workspace }}\donnees
+      FDV_TORCH_INDEX: https://download.pytorch.org/whl/cpu
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File installer\install.ps1 -SansRaccourci; if ($LASTEXITCODE) { exit 1 }
+          cd backend; & ..\env\Scripts\python.exe -m fdv --installer voxcpm; $c = $LASTEXITCODE
+          Get-Content "$env:FDV_HOME\journaux\installation-voxcpm.log" -Tail 15 -Encoding utf8
+          exit $c

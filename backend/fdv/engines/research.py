@@ -1,0 +1,51 @@
+"""Recherche documentaire sur Wikipédia (gratuit, sans compte). Les textes servent de sources au scénario."""
+import re
+
+import httpx
+
+UA = {"User-Agent": "FDVStudio/0.1 (local video tool)"}
+
+
+def _score(par, words):
+    low = par.lower()
+    return sum(low.count(w) for w in words) / (1 + len(par) / 900)
+
+
+def _call(c, lang, **p):
+    r = c.get(f"https://{lang}.wikipedia.org/w/api.php", params={"format": "json", "formatversion": 2, **p})
+    r.raise_for_status()
+    return r.json()
+
+
+def search(queries, *, per_query=2, total=5, budget=1700, check=None) -> list[dict]:
+    """Renvoie [{id, title, url, text}]. Liste vide si Internet est absent : l'appelant le signale."""
+    out, seen = [], set()
+    with httpx.Client(timeout=15, headers=UA, follow_redirects=True) as c:
+        for lang in ("fr", "en"):
+            for q in queries:
+                if check:
+                    check()
+                if len(out) >= total:
+                    return out
+                hits = _call(c, lang, action="query", list="search", srsearch=q, srlimit=per_query)["query"]["search"]
+                for h in hits:
+                    if h["title"] in seen or len(out) >= total:
+                        continue
+                    seen.add(h["title"])
+                    pg = _call(c, lang, action="query", prop="extracts|info", explaintext=1, inprop="url", redirects=1, titles=h["title"])["query"]["pages"][0]
+                    pars = [p.strip() for p in pg.get("extract", "").split("\n") if len(p.strip()) > 80 and not p.startswith("=")]
+                    if not pars:
+                        continue
+                    words = {w for w in re.findall(r"\w{4,}", " ".join(queries).lower())}
+                    best = sorted(range(1, len(pars)), key=lambda i: -_score(pars[i], words))
+                    keep, size = [0], len(pars[0])
+                    for i in best:
+                        if size + len(pars[i]) > budget:
+                            continue
+                        keep.append(i)
+                        size += len(pars[i])
+                    out.append({"id": f"S{len(out) + 1}", "title": pg["title"], "url": pg["fullurl"], "lang": lang,
+                                "text": "\n".join(pars[i] for i in sorted(keep))[:budget + 600]})
+            if len(out) >= 2:
+                break
+    return out

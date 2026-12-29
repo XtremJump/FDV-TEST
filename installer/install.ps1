@@ -1,0 +1,74 @@
+﻿# Installe ou répare FDV Studio dans le dossier qui contient ce script. Relançable sans risque.
+# -SansRaccourci : ne crée pas les raccourcis. -Dossier : dossier du logiciel (par défaut, le parent de ce script).
+param([string]$Dossier = (Split-Path -Parent $PSScriptRoot), [switch]$SansRaccourci)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'   # sinon Invoke-WebRequest est très lent
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$UvVersion = '0.9.18'
+
+function Etape($t) { Write-Host "`n$t" -ForegroundColor Yellow }
+function Lancer {
+    # Les programmes écrivent leur progression sur la sortie d'erreur : seul le code de retour compte.
+    $exe, $reste = $args
+    $avant = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    & $exe @reste
+    $code = $LASTEXITCODE; $ErrorActionPreference = $avant
+    if ($code -ne 0) { throw "Commande en échec ($code) : $exe $reste" }
+}
+
+$donnees = if ($env:FDV_HOME) { $env:FDV_HOME } else { Join-Path $env:LOCALAPPDATA 'FDVStudio' }
+$bin = Join-Path $donnees 'moteurs\bin'
+New-Item -ItemType Directory -Force $bin, (Join-Path $donnees 'journaux') | Out-Null
+$journal = Join-Path $donnees 'journaux\installation.log'
+try { Start-Transcript -Path $journal -Force | Out-Null } catch {}
+try {
+    Etape 'Vérification de l''ordinateur'
+    if (-not [Environment]::Is64BitOperatingSystem) { throw 'Windows 64 bits est nécessaire.' }
+    $libre = (Get-PSDrive ((Resolve-Path $donnees).Path.Substring(0, 1))).Free / 1GB
+    if ($libre -lt 4) { throw "Il faut au moins 4 Go libres pour le logiciel (il reste $([int]$libre) Go)." }
+    if ($libre -lt 130) { Write-Host "Il reste $([int]$libre) Go. Les modèles IA essentiels en demandent environ 100." }
+    $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+    if ($smi) { & $smi.Source --query-gpu=name,memory.total,driver_version --format=csv,noheader } else { Write-Host 'Aucune carte NVIDIA détectée : les images et vidéos IA ne pourront pas être générées.' }
+
+    Etape 'Outil d''installation Python (uv)'
+    $uv = Join-Path $bin 'uv.exe'
+    if (-not (Test-Path $uv)) {
+        $zip = Join-Path $env:TEMP 'fdv-uv.zip'; $tmp = Join-Path $env:TEMP 'fdv-uv'
+        Invoke-WebRequest "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip -UseBasicParsing
+        Expand-Archive $zip $tmp -Force
+        Copy-Item (Get-ChildItem $tmp -Recurse -Filter uv.exe | Select-Object -First 1).FullName $uv
+        Remove-Item $zip, $tmp -Recurse -Force
+    }
+    Lancer $uv --version
+
+    Etape 'Python et bibliothèques du logiciel'
+    $python = Join-Path $Dossier 'env\Scripts\python.exe'
+    if (-not (Test-Path $python)) { Lancer $uv venv --python 3.12 (Join-Path $Dossier 'env') }
+    Lancer $uv pip install --python $python -r (Join-Path $Dossier 'backend\requirements.txt')
+
+    Etape 'FFmpeg, puis contrôle de l''installation'
+    Push-Location (Join-Path $Dossier 'backend')
+    try { Lancer $python -m fdv --installer ffmpeg --verifier } finally { Pop-Location }
+
+    if (-not $SansRaccourci) {
+        Etape 'Raccourcis'
+        $shell = New-Object -ComObject WScript.Shell
+        foreach ($lieu in [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')) {
+            $r = $shell.CreateShortcut((Join-Path $lieu 'FDV Studio.lnk'))
+            $r.TargetPath = Join-Path $Dossier 'env\Scripts\pythonw.exe'
+            $r.Arguments = '-m fdv'
+            $r.WorkingDirectory = Join-Path $Dossier 'backend'
+            $r.IconLocation = Join-Path $Dossier 'installer\fdv.ico'
+            $r.Save()
+        }
+    }
+    Write-Host "`nFDV Studio est installé. Ouvre-le, puis va dans « Moteurs IA » et clique sur « Tout installer »." -ForegroundColor Green
+    $fin = 0
+} catch {
+    Write-Host "`nL'installation s'est arrêtée : $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "Détail : $journal"
+    $fin = 1
+}
+try { Stop-Transcript | Out-Null } catch {}
+exit $fin

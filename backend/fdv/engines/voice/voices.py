@@ -1,0 +1,130 @@
+"""Bibliothèque de voix. Une voix = une description + un court enregistrement de référence réutilisé partout,
+ce qui garde la même identité vocale d'une phrase à l'autre et d'un projet à l'autre."""
+import json
+import re
+import shutil
+import time
+
+from ... import audio, config, db
+from ...jobs import UserError
+
+# Phrase lue pour fabriquer la référence d'une voix créée par description.
+REF_TEXT = ("Au lever du jour, la brume se retire lentement et découvre la vallée. "
+            "Rien ne bouge encore, mais tout est déjà là, prêt à commencer.")
+
+# light : voix légère la plus proche, utilisée en dernier secours.
+PRESETS = [
+    ("homme-documentaire", "Homme, documentaire", "homme", "A French man in his late forties, warm deep baritone, native Parisian French accent, calm and precise documentary narrator, measured pace"),
+    ("homme-grave", "Homme, voix grave", "homme", "A French man in his fifties, very deep resonant bass voice, native French accent, slow and authoritative"),
+    ("homme-jeune", "Homme jeune", "homme", "A French man in his early twenties, clear light tenor voice, native French accent, natural and friendly"),
+    ("femme", "Femme, naturelle", "femme", "A French woman in her thirties, clear warm voice, native Parisian French accent, natural and engaging"),
+    ("femme-documentaire", "Femme, documentaire", "femme", "A French woman in her forties, soft velvety alto voice, native French accent, calm documentary narrator, measured pace"),
+    ("journaliste", "Journaliste", "femme2", "A French female news anchor in her thirties, crisp articulation, native French accent, confident, neutral and steady"),
+    ("cinema", "Bande-annonce de cinéma", "homme", "A French man, deep gravelly dramatic movie trailer voice, native French accent, intense, slow with strong emphasis"),
+    ("tiktok", "TikTok, dynamique", "femme2", "A young French woman in her twenties, bright energetic voice, native French accent, fast lively social media delivery"),
+    ("calme", "Calme, apaisante", "femme", "A French woman in her fifties, gentle soothing low voice, native French accent, very calm, slow and reassuring"),
+]
+EMOTIONS = {
+    "neutre": ("Neutre", ""),
+    "chaleureux": ("Chaleureux", "warm, kind tone with a gentle smile"),
+    "enthousiaste": ("Enthousiaste", "enthusiastic, lively, bright intonation"),
+    "grave": ("Grave", "serious, solemn tone, slower pace"),
+    "triste": ("Triste", "sad, subdued, slightly trembling voice"),
+    "tendu": ("Tendu", "tense, urgent, suspenseful tone"),
+    "mysterieux": ("Mystérieux", "mysterious, low and intriguing tone"),
+    "emerveille": ("Émerveillé", "full of wonder, soft and amazed"),
+    "colere": ("En colère", "angry, firm and forceful tone"),
+    "peur": ("Apeuré", "frightened, breathless, whispering urgency"),
+    "ironique": ("Ironique", "playful, ironic tone"),
+    "chuchote": ("Chuchoté", "whispering softly"),
+}
+
+
+def _dir(vid):
+    if not re.fullmatch(r"[a-z0-9-]{1,40}", vid or ""):
+        raise UserError("Identifiant de voix incorrect.")
+    return config.VOICES / vid
+
+
+def _preset(p):
+    return {"id": p[0], "name": p[1], "light": p[2], "description": p[3], "kind": "fournie", "ref_text": REF_TEXT}
+
+
+def get(vid) -> dict:
+    d = _dir(vid)
+    v = next((_preset(p) for p in PRESETS if p[0] == vid), None)
+    if (d / "voix.json").exists():
+        v = {**(v or {}), **json.loads((d / "voix.json").read_text("utf-8"))}
+    if not v:
+        raise UserError("Cette voix n'existe plus.")
+    v["ready"] = (d / "reference.wav").exists()
+    return v
+
+
+def write(vid, **changes):
+    d = _dir(vid)
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "voix.json"
+    cur = json.loads(f.read_text("utf-8")) if f.exists() else {}
+    f.write_text(json.dumps({**cur, "id": vid, **changes}, ensure_ascii=False, indent=1), "utf-8")
+
+
+def listing():
+    ids = [p[0] for p in PRESETS]
+    if config.VOICES.exists():
+        ids += sorted(d.name for d in config.VOICES.iterdir() if (d / "voix.json").exists() and d.name not in ids)
+    return [get(i) for i in ids]
+
+
+def ref_path(vid):
+    return _dir(vid) / "reference.wav"
+
+
+def candidate(vid, n):
+    return _dir(vid) / f"essai-{int(n)}.wav"
+
+
+def create_described(name, description, light="homme") -> str:
+    """Nouvelle voix imaginée à partir d'une description. Les essais sont produits ensuite par une tâche."""
+    if len(description.strip()) < 8:
+        raise UserError("Décris la voix en quelques mots : âge, timbre, accent, rythme.")
+    vid = "p-" + db.new_id()
+    write(vid, name=name.strip() or "Ma voix", description=description.strip(), light=light, kind="créée",
+          ref_text=REF_TEXT, created=time.time())
+    return vid
+
+
+def create_cloned(name, src, transcript, owner, consent, light="homme") -> str:
+    """Clonage : refusé sans accord explicite du propriétaire. L'accord est daté et gardé avec la voix."""
+    if not consent or len((owner or "").strip()) < 2:
+        raise UserError("Le clonage demande l'accord de la personne : indique son nom et coche la case d'autorisation.")
+    x = audio.trim(audio.decode(src, filters="highpass=f=60"))
+    sec = len(x) / audio.SR
+    if not 5 <= sec <= 60:
+        raise UserError(f"L'enregistrement doit durer entre 5 et 60 secondes de parole (ici {sec:.0f} s).")
+    if not (transcript or "").strip():
+        from . import ear
+        if sec <= 30 and ear.available():
+            transcript = ear.transcribe(src)
+    if sec > 30:   # au-delà de 30 s, la référence est coupée : la transcription ne correspondrait plus
+        x, transcript = x[:30 * audio.SR], ""
+    vid = "c-" + db.new_id()
+    write(vid, name=name.strip() or owner.strip(), description="", light=light, kind="clonée", ref_text=(transcript or "").strip(),
+          created=time.time(), consent={"proprietaire": owner.strip(), "accord": True, "date": time.strftime("%Y-%m-%d %H:%M:%S")})
+    audio.save(ref_path(vid), audio.level(x))
+    return vid
+
+
+def choose(vid, n):
+    """Retient un essai comme référence définitive de la voix."""
+    c = candidate(vid, n)
+    if not c.exists():
+        raise UserError("Cet essai n'existe plus.")
+    shutil.copyfile(c, ref_path(vid))
+    write(vid, chosen=int(n), version=time.time())
+
+
+def delete(vid):
+    if get(vid)["kind"] == "fournie":
+        raise UserError("Les voix fournies ne peuvent pas être supprimées.")
+    shutil.rmtree(_dir(vid), ignore_errors=True)

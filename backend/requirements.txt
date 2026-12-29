@@ -1,0 +1,12 @@
+fastapi>=0.115,<1
+uvicorn>=0.30
+httpx>=0.27,<1
+websockets>=13
+python-multipart>=0.0.9
+psutil>=6
+numpy>=2,<3
+soundfile>=0.12
+num2words>=0.5.13
+# 1.13.8 : les versions 2.x ont retiré la lecture phonétique dont les voix françaises Piper et Kokoro ont besoin
+sherpa-onnx==1.13.8
+pywebview>=5,<7; sys_platform == "win32"

@@ -1,0 +1,250 @@
+"""Scénario : comprendre la demande, bâtir le plan, écrire les plans un à un, relire et vérifier les faits."""
+import re
+
+from ..db import new_id
+from ..jobs import UserError
+from . import llm
+from .synth import AMBIENCES
+from .voice.textfr import normalize, sentences
+from .voice.voices import EMOTIONS
+
+WORDS_PER_SECOND = 2.35
+SHOT_SECONDS = 6.5
+
+TYPES = {
+    "documentaire-histoire": ("Documentaire historique", True, "documentaire historique immersif, chronologique, avec reconstitutions"),
+    "documentaire-animalier": ("Documentaire animalier", True, "documentaire animalier contemplatif, comportement et milieu de vie"),
+    "documentaire-science": ("Documentaire scientifique", True, "vulgarisation scientifique claire, une idée par plan"),
+    "reportage": ("Reportage", True, "reportage de terrain, concret et rythmé"),
+    "actualite": ("Actualité", True, "sujet d'actualité factuel et neutre ; n'invente ni citation ni événement"),
+    "educatif": ("Vidéo éducative", True, "cours vivant : accroche, explication, exemple, récapitulatif"),
+    "explicatif": ("Vidéo explicative", True, "explication pas à pas, exemples simples"),
+    "film": ("Film cinématographique", False, "séquence de cinéma, montrer plutôt que dire"),
+    "court-metrage": ("Court-métrage", False, "court-métrage avec début, tension et chute"),
+    "histoire": ("Histoire fictive", False, "conte ou récit raconté par un narrateur"),
+    "storytelling": ("Storytelling", False, "récit à la première personne ou au présent, accroche forte et révélation finale"),
+    "horreur": ("Histoire effrayante", False, "tension progressive, silences, chute inquiétante, sans gore"),
+    "humour": ("Vidéo humoristique", False, "ton drôle, situations absurdes, chute courte"),
+    "tiktok": ("Vidéo TikTok", False, "accroche en moins de 2 secondes, phrases très courtes, une surprise toutes les 5 secondes, fin qui boucle"),
+    "automobile": ("Vidéo automobile", False, "mise en valeur du véhicule, matières, vitesse, sensations"),
+    "immobilier": ("Vidéo immobilière", False, "visite fluide pièce par pièce, lumière et volumes"),
+    "tourisme": ("Vidéo touristique", True, "invitation au voyage, lieux emblématiques et conseils"),
+    "publicite": ("Publicité", False, "problème, solution, bénéfice, appel à l'action ; aucune promesse mensongère"),
+    "commercial": ("Vidéo commerciale", False, "présentation d'une offre, claire et crédible"),
+    "gaming": ("Vidéo gaming", False, "ton de créateur gaming, énergique"),
+    "musical": ("Vidéo musicale", False, "clip porté par l'image et la musique ; narration vide ou très rare"),
+}
+STYLES = {
+    "photorealiste": ("Photoréaliste", "photorealistic, natural skin texture, true-to-life materials, shot on full-frame cinema camera, 35mm lens"),
+    "cinema": ("Cinéma", "cinematic film still, anamorphic lens, dramatic motivated lighting, shallow depth of field, subtle film grain"),
+    "documentaire": ("Documentaire nature", "high-end nature documentary footage, telephoto lens, natural light, crisp detail"),
+    "archive": ("Archive ancienne", "vintage archival photograph, faded tones, film grain, period-accurate"),
+    "noir-blanc": ("Noir et blanc", "black and white fine art photography, high contrast, rich shadows"),
+    "peinture": ("Peinture à l'huile", "classical oil painting, visible brush strokes, chiaroscuro"),
+    "animation": ("Animation 3D", "high quality 3D animated film render, expressive characters, soft global illumination"),
+    "bd": ("Bande dessinée", "franco-belgian comic book illustration, clean line art, flat colours"),
+    "science-fiction": ("Science-fiction", "epic science fiction film still, volumetric light, intricate production design"),
+}
+CAMERAS = {"fixe": ("Fixe", "static camera, locked-off tripod shot"), "zoom_avant": ("Zoom avant", "slow push in"), "zoom_arriere": ("Zoom arrière", "slow pull back"),
+           "travelling_avant": ("Travelling avant", "smooth dolly forward"), "pano_gauche": ("Panoramique gauche", "slow pan to the left"),
+           "pano_droite": ("Panoramique droite", "slow pan to the right"), "haut": ("Montée", "camera slowly tilts up"), "bas": ("Descente", "camera slowly tilts down"),
+           "epaule": ("Caméra à l'épaule", "subtle handheld camera movement"), "aerien": ("Survol aérien", "slow aerial drone flyover")}
+SHOTS = {"plan_large": ("Plan large", "wide establishing shot"), "plan_moyen": ("Plan moyen", "medium shot"), "gros_plan": ("Gros plan", "close-up"),
+         "tres_gros_plan": ("Très gros plan", "extreme close-up macro"), "contre_plongee": ("Contre-plongée", "low angle shot"),
+         "plongee": ("Plongée", "high angle shot"), "aerien": ("Vue aérienne", "aerial view from above"), "epaule": ("Par-dessus l'épaule", "over-the-shoulder shot"),
+         "subjectif": ("Vue subjective", "first-person point of view")}
+TRANSITIONS = {"coupe": "Coupe franche", "fondu": "Fondu enchaîné", "noir": "Fondu au noir", "blanc": "Fondu au blanc", "glisse": "Glissement",
+               "zoom": "Zoom", "cercle": "Ouverture en cercle", "flou": "Flou de mouvement", "pixels": "Pixels"}
+
+
+def _obj(**props):
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+def _arr(item, lo=None, hi=None):
+    return {"type": "array", "items": item} | ({"minItems": lo} if lo else {}) | ({"maxItems": hi} if hi else {})
+
+
+S, I = {"type": "string"}, {"type": "integer"}
+
+
+def _enum(keys):
+    return {"type": "string", "enum": list(keys)}
+
+
+def new_scene(**kw):
+    return {"id": new_id(), "chapter": "", "title": "", "narration": "", "voice": None, "emotion": "neutre", "speed": None, "line_opts": {},
+            "visual": "", "motion_prompt": "", "shot": "plan_large", "camera": "zoom_avant", "light": "", "nature": "fiction", "sources": [], "checks": [],
+            "characters": [], "ambience": "aucune", "sfx": "", "transition": "coupe", "motion": "auto", "tail": 0.0, "clip_speed": 1.0,
+            "duration": 5.0, "seed": 1, "volume": 1.0, "ambience_volume": 1.0, "grade": None, "assets": {}} | kw
+
+
+def compose_prompt(doc, sc) -> str:
+    """Description complète envoyée au générateur d'images."""
+    style = STYLES.get(doc["brief"]["style"], STYLES["photorealiste"])[1]
+    people = {c["id"]: c for c in doc["script"].get("characters", [])}
+    who = "; ".join(f"{people[c]['name']}: {people[c]['look']}" for c in sc["characters"] if c in people)
+    bits = [SHOTS.get(sc["shot"], ("", ""))[1], sc["visual"].strip().rstrip("."), who, sc["light"], doc["script"].get("look", ""), style]
+    return ". ".join(b for b in bits if b) + ". No text, no watermark, no logo."
+
+
+def motion_prompt(sc) -> str:
+    return ". ".join(b for b in (sc["visual"].strip().rstrip("."), sc["motion_prompt"].strip().rstrip("."), CAMERAS.get(sc["camera"], ("", ""))[1], "natural realistic motion") if b)
+
+
+# --- découpage sans IA ---
+def from_text(brief) -> tuple[dict, list]:
+    """L'utilisateur fournit sa narration : on la découpe en plans. Ne demande aucun modèle."""
+    text = brief["source_text"].strip()
+    if not text:
+        raise UserError("Colle d'abord le texte de ta narration.")
+    first = text.split("\n")[0].strip()
+    title = first.lstrip("# ") if len(first) < 80 and not first.endswith((".", "!", "?")) else " ".join(text.split()[:7])
+    if first.lstrip("# ") == title:
+        text = text[len(first):].strip() or text
+    cams, shots, scenes = ["zoom_avant", "pano_droite", "zoom_arriere", "pano_gauche", "travelling_avant", "haut"], ["plan_large", "plan_moyen", "gros_plan"], []
+    target = SHOT_SECONDS * WORDS_PER_SECOND
+    for par in [p for p in re.split(r"\n\s*\n|\n", text) if p.strip()]:
+        chunk = []
+        phr = sentences(par)
+        for i, s in enumerate(phr):
+            chunk.append(s)
+            if len(" ".join(chunk).split()) >= target or i == len(phr) - 1:
+                k = len(scenes)
+                joined = " ".join(chunk)
+                scenes.append(new_scene(narration=joined, visual=joined, camera=cams[k % 6], shot=shots[k % 3], seed=k + 1,
+                                        nature="a_verifier", transition="fondu" if i == len(phr) - 1 else "coupe"))
+                chunk = []
+    return {"title": title, "synopsis": "", "look": "", "music": "", "characters": [], "facts": []}, scenes
+
+
+# --- écriture par le modèle ---
+def _system(brief):
+    label, factual, tone = TYPES.get(brief["type"], TYPES["documentaire-histoire"])
+    return (f"Tu es scénariste et réalisateur professionnel. Tu prépares une vidéo : {label} ({tone}). "
+            "La narration est en français impeccable, naturelle à l'oral, avec des phrases courtes et variées, sans clichés ni répétitions. "
+            "Les descriptions visuelles sont en anglais, concrètes : sujet, action, décor, époque, matières, lumière. "
+            "Chaque description se suffit à elle-même : ne dis jamais « the same » ni « previous ». "
+            "Ne demande jamais de texte écrit dans l'image. Respecte la réalité de l'époque et du lieu : vêtements, architecture, espèces, objets. "
+            + ("Tu t'appuies sur les sources fournies et n'inventes ni chiffre, ni date, ni citation." if factual else ""))
+
+
+def write(brief, sources, ctx) -> tuple[dict, list]:
+    total = max(10, int(brief["duration"]))
+    system, factual = _system(brief), TYPES.get(brief["type"], ("", False))[1]
+    src = "\n\n".join(f"[{s['id']}] {s['title']}\n{s['text']}" for s in sources)
+    ctx.progress(.12, "Construction du plan")
+    n_ch = max(1, min(12, round(total / 45)))
+    plan = llm.ask_json(system, f"""Demande de l'utilisateur :
+« {brief['prompt']} »
+
+Durée totale : {total} secondes. Format d'image : {brief['format']}.
+{'Sources :' if src else 'Aucune source disponible.'}
+{src}
+
+Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière conclut. Les durées (seconds) font {total} au total.
+« look » : identité visuelle commune en anglais (palette, lumière, texture), sans sujet précis, 20 mots maximum.
+« music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
+« characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, visage, cheveux, tenue). Liste vide sinon.
+« facts » : les faits essentiels, chacun avec l'identifiant de sa source (vide si aucune).""",
+                        _obj(title=S, synopsis=S, look=S, music=S, characters=_arr(_obj(name=S, look=S), hi=5),
+                             chapters=_arr(_obj(title=S, summary=S, seconds=I), n_ch, n_ch), facts=_arr(_obj(text=S, source=S), hi=14)), check=ctx.check)
+    ids = {s["id"] for s in sources}
+    chars = [{"id": new_id(), "name": c["name"], "look": c["look"]} for c in plan["characters"]]
+    script = {"title": plan["title"].strip(), "synopsis": plan["synopsis"], "look": plan["look"], "music": plan["music"], "characters": chars,
+              "facts": [{"text": f["text"], "source": f["source"].strip("[] ") if f["source"].strip("[] ") in ids else ""} for f in plan["facts"]]}
+    scale = total / max(1, sum(max(1, c["seconds"]) for c in plan["chapters"]))
+    names, scenes, told = {c["name"].lower(): c["id"] for c in chars}, [], ""
+    shot_schema = _obj(title=S, narration=S, emotion=_enum(EMOTIONS), visual=S, motion=S, shot=_enum(SHOTS), camera=_enum(CAMERAS), light=S,
+                       nature=_enum(["fait", "reconstitution", "fiction"]), sources=_arr(S, hi=3), characters=_arr(S, hi=3), ambience=_enum(AMBIENCES), sfx=S,
+                       transition=_enum(TRANSITIONS))
+    for k, ch in enumerate(plan["chapters"]):
+        left = max(5, ch["seconds"] * scale)
+        batches = max(1, round(left / 45))
+        for b in range(batches):
+            ctx.progress(.2 + .6 * (k + b / batches) / len(plan["chapters"]), f"Écriture : {ch['title']}")
+            sec = left / batches
+            count = max(1, round(sec / SHOT_SECONDS))
+            words = int(sec * WORDS_PER_SECOND * .92)
+            ask = f"""Titre : {script['title']}. Plan : {' / '.join(c['title'] for c in plan['chapters'])}.
+Personnages : {'; '.join(c['name'] + ' (' + c['look'] + ')' for c in chars) or 'aucun'}.
+{'Sources :' + chr(10) + src if src else ''}
+Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’est le début'} »
+
+Écris {count} plans pour la partie « {ch['title']} » ({ch['summary']}){f', volet {b + 1} sur {batches}' if batches > 1 else ''}.
+Total de narration : environ {words} mots, soit {max(4, words // count)} mots par plan{', sauf si le genre demande peu de paroles' if brief['type'] in ('musical', 'film') else ''}.
+« motion » : ce qui bouge dans l'image, en anglais, un seul mouvement simple. « sfx » : bruitage en anglais ou vide.
+« nature » : « fait » si la narration affirme quelque chose d'attesté par une source (donne alors son identifiant dans sources), « reconstitution » si la scène est imaginée d'après l'époque, « fiction » sinon.
+« transition » mène au plan suivant : le plus souvent « coupe », « fondu » entre deux idées, « noir » en fin de partie. Varie les cadrages et les mouvements."""
+            res = llm.ask_json(system, ask, _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
+            got = sum(len(s["narration"].split()) for s in res)
+            if got < words * .65 and brief["type"] not in ("musical", "film"):
+                again = llm.ask_json(system, ask + f"\n\nTa version précédente était trop courte ({got} mots). Développe la narration jusqu'à {words} mots.",
+                                     _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
+                if sum(len(s["narration"].split()) for s in again) > got:
+                    res = again
+            for s in res:
+                srcs = [x.strip("[] ") for x in s["sources"] if x.strip("[] ") in ids]
+                sc = new_scene(chapter=ch["title"], title=s["title"], narration=s["narration"].strip(), emotion=s["emotion"], visual=s["visual"],
+                               motion_prompt=s["motion"], shot=s["shot"], camera=s["camera"], light=s["light"], sources=srcs, ambience=s["ambience"], sfx=s["sfx"],
+                               transition=s["transition"], characters=[names[c.lower()] for c in s["characters"] if c.lower() in names],
+                               nature={"fait": "source" if srcs else "a_verifier", "reconstitution": "reconstitution", "fiction": "a_verifier" if factual else "fiction"}[s["nature"]],
+                               seed=len(scenes) + 1)
+                scenes.append(sc)
+                told += " " + sc["narration"]
+    if factual:
+        _review(system, brief, scenes, src, ctx)
+        for sc in scenes:
+            sc["checks"] = unsupported_numbers(sc["narration"], sources)
+    return script, scenes
+
+
+def _review(system, brief, scenes, src, ctx):
+    """Seconde lecture : le modèle cherche anachronismes et affirmations sans appui, plan par plan."""
+    size = 10
+    for i in range(0, len(scenes), size):
+        part = scenes[i:i + size]
+        ctx.progress(.82 + .16 * i / len(scenes), "Relecture : cohérence et anachronismes")
+        listing = "\n".join(f"{k}. NARRATION : {s['narration']} | IMAGE : {s['visual']}" for k, s in enumerate(part))
+        r = llm.ask_json(system, f"""Relis ces plans d'une vidéo sur : « {brief['prompt'][:400]} ».
+{'Sources :' + chr(10) + src if src else ''}
+
+{listing}
+
+Signale uniquement les vraies erreurs : anachronisme, fait contredit par les sources, chiffre inventé, espèce ou objet impossible, image sans rapport.
+Pour chacune : le numéro du plan, le problème en une phrase, la narration corrigée (français, même longueur) et l'image corrigée (anglais). Liste vide si tout est juste.""",
+                         _obj(errors=_arr(_obj(index=I, problem=S, narration=S, visual=S), hi=size)), temperature=.2, check=ctx.check)
+        for e in r["errors"]:
+            if 0 <= e["index"] < len(part) and e["narration"].strip():
+                s = part[e["index"]]
+                s["narration"], s["visual"] = e["narration"].strip(), e["visual"].strip() or s["visual"]
+                s["corrected"] = e["problem"]
+
+
+def unsupported_numbers(text, sources) -> list[str]:
+    """Nombres de la narration absents des sources : contrôle simple, sans IA, donc sans complaisance."""
+    clean = lambda t: re.sub(r"(?<=\d)[\s\u00a0\u202f.](?=\d{3})", "", t)
+    known = set(re.findall(r"\d+(?:,\d+)?", clean(" ".join(s["text"] for s in sources)).replace(".", ",")))
+    spoken = normalize(" ".join(s["text"] for s in sources)).lower() if sources else ""
+    out = []
+    for x in re.findall(r"\d+(?:,\d+)?", clean(text)):
+        if x not in known and normalize(x) not in spoken:
+            out.append(f"« {x} » n'apparaît dans aucune source.")
+    return out
+
+
+def queries(brief, ctx) -> list[str]:
+    r = llm.ask_json("Tu prépares une recherche documentaire sur Wikipédia.", f"""Demande : « {brief['prompt']} »
+Donne 2 à 4 recherches courtes (titres d'articles probables, en français) pour vérifier les faits.""", _obj(queries=_arr(S, 1, 4)), temperature=.2, check=ctx.check)
+    return [q for q in r["queries"] if q.strip()][:4]
+
+
+def rewrite(doc, sc, instruction, ctx) -> dict:
+    """Réécrit un seul plan selon une consigne libre."""
+    r = llm.ask_json(_system(doc["brief"]), f"""Vidéo : {doc['script']['title']}. Plan actuel :
+Narration : {sc['narration']}
+Image : {sc['visual']}
+
+Consigne de l'utilisateur : « {instruction} »
+Réécris ce plan. Garde ce que la consigne ne demande pas de changer.""", _obj(narration=S, visual=S, motion=S), check=ctx.check)
+    return {"narration": r["narration"].strip(), "visual": r["visual"].strip(), "motion_prompt": r["motion"].strip()}
