@@ -81,6 +81,6 @@ jobs:
       - shell: pwsh
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File installer\install.ps1 -SansRaccourci; if ($LASTEXITCODE) { exit 1 }
-          cd backend; & ..\env\Scripts\python.exe -m fdv --installer voxcpm; $c = $LASTEXITCODE
+          cd backend; & ..\env\Scripts\python.exe -m fdv --installer voxcpm,ollama; $c = $LASTEXITCODE
           Get-Content "$env:FDV_HOME\journaux\installation-voxcpm.log" -Tail 15 -Encoding utf8
           exit $c

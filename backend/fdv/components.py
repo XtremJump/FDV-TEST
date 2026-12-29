@@ -42,6 +42,9 @@ def listing():
 
 
 def _ollama_exe():
+    own = config.RUNTIME / "ollama" / "bin" / "ollama.exe"
+    if own.exists():
+        return str(own)
     p = shutil.which("ollama")
     if p:
         return p
@@ -206,14 +209,14 @@ def _verify_torch(ctx, cid, log, extra=""):
 def _install_ollama(ctx, d, log):
     if not config.WINDOWS:
         raise UserError("Sous Linux, suis les instructions de ollama.com.")
-    exe = d / "OllamaSetup.exe"
-    fetch("https://github.com/ollama/ollama/releases/latest/download/OllamaSetup.exe", exe, lambda a, b: ctx.progress(.9 * a / b if b else .4, "Téléchargement d'Ollama"), ctx.check)
-    _run(ctx, [exe, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], log, .9, .97, "Installation d'Ollama")
-    exe.unlink(missing_ok=True)
-    start_ollama()
-    for _ in range(40):
-        if llm.reachable():
-            return
-        time.sleep(1)
-        ctx.check()
+    # Version portable : rien sur le disque système, et un Ollama déjà ouvert par un autre logiciel n'est pas fermé.
+    z = d / "ollama.zip"
+    fetch("https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip", z, lambda a, b: ctx.progress(.85 * a / b if b else .4, "Téléchargement d'Ollama"), ctx.check)
+    stop_ollama()
+    ctx.progress(.86, "Décompression d'Ollama")
+    shutil.rmtree(d / "bin", ignore_errors=True)
+    extract(z, d / "bin")
+    z.unlink()
+    if start_ollama(wait=40):
+        return
     raise UserError("Ollama est installé mais ne répond pas. Détail : journaux/ollama.log")
