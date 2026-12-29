@@ -105,8 +105,10 @@ def main():
     if o.verifier or o.installer:
         config.ensure_dirs()
         bad = install([x.strip() for x in o.installer.split(",") if x.strip()]) if o.installer else 0
+        bad += check() if o.verifier else 0
+        components.stop_ollama()
         sys.stdout.flush()
-        os._exit(1 if (check() if o.verifier else 0) + bad else 0)
+        os._exit(1 if bad else 0)
     url = f"http://127.0.0.1:{o.port}"
     if not free(o.port):
         try:
@@ -123,6 +125,7 @@ def main():
     jobs.start()
     components.start_ollama()
     atexit.register(comfy.stop)
+    atexit.register(components.stop_ollama)
     atexit.register(voice.release_gpu)
     srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=o.port, log_level="warning"))
     if o.serveur:

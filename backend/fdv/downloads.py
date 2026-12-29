@@ -138,7 +138,8 @@ def pull_ollama(ctx, model):
     from .engines import llm
     if config.load()["llm_provider"] != "ollama":
         raise UserError("Charge le modèle depuis ton propre serveur : seul Ollama sait télécharger depuis ici.")
-    if not llm.reachable():
+    from .components import start_ollama
+    if not start_ollama(wait=20):
         raise UserError("Ollama n'est pas démarré. Installe-le ou ouvre-le, puis relance.")
     with httpx.stream("POST", config.load()["llm_url"] + "/api/pull", json={"model": model}, timeout=httpx.Timeout(None, connect=10)) as r:
         for line in r.iter_lines():

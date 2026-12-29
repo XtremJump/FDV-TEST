@@ -40,7 +40,7 @@ installer/              installation, mise à jour, fabrication du .exe
 tests/                  tests automatiques
 ```
 
-Les projets, voix et modèles sont dans `%LOCALAPPDATA%\FDVStudio`. Une mise à jour n'y touche pas.
+Les projets, voix et modèles sont dans `%LOCALAPPDATA%\FDVStudio`, ou sur le disque le plus libre si le disque système n'a pas 130 Go. L'emplacement est écrit dans `donnees.txt`. Une mise à jour n'y touche pas.
 
 ## Développer
 

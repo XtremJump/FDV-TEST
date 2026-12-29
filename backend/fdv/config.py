@@ -6,11 +6,18 @@ import threading
 from pathlib import Path
 
 WINDOWS = sys.platform == "win32"
+CHOICE = Path(__file__).resolve().parents[2] / "donnees.txt"
 
 
 def _default_home() -> Path:
     if os.environ.get("FDV_HOME"):
         return Path(os.environ["FDV_HOME"])
+    try:   # dossier choisi à l'installation, par exemple sur un disque plus grand
+        chosen = CHOICE.read_text("utf-8-sig").strip()
+        if chosen:
+            return Path(chosen)
+    except OSError:
+        pass
     if WINDOWS:
         return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "FDVStudio"
     return Path.home() / ".fdv-studio"
@@ -27,7 +34,7 @@ DEFAULTS = {
     "models_dir": "",            # vide = HOME/modeles
     "exports_dir": "",           # vide = Vidéos/FDV Studio
     "llm_provider": "ollama",    # ollama | openai (LM Studio, llama.cpp...)
-    "llm_url": "http://127.0.0.1:11434",
+    "llm_url": "http://127.0.0.1:11435",   # Ollama propre au logiciel : celui des autres logiciels (11434) n'est pas touché
     "llm_model": "gemma4:12b",
     "comfy_url": "",             # vide = ComfyUI géré par le logiciel
     "comfy_args": "",

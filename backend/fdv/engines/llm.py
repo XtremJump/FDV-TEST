@@ -58,7 +58,8 @@ def release():
         return   # les autres serveurs gèrent eux-mêmes leur mémoire
     try:
         for m in httpx.get(s["llm_url"] + "/api/ps", timeout=1.5).json().get("models", []):
-            httpx.post(s["llm_url"] + "/api/generate", json={"model": m["name"], "keep_alive": 0}, timeout=20)
+            if m["name"].removesuffix(":latest") == s["llm_model"].removesuffix(":latest"):   # jamais le modèle d'un autre logiciel
+                httpx.post(s["llm_url"] + "/api/generate", json={"model": m["name"], "keep_alive": 0}, timeout=20)
     except (httpx.HTTPError, ValueError):
         pass
 

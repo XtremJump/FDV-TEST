@@ -17,6 +17,7 @@ export default function Settings() {
   return <div className="page settings">
     <h1>Réglages</h1>
     <section><h2>Dossiers</h2>
+      <p className="dim">Projets, voix et moteurs : {s.home}</p>
       <Field label="Vidéos exportées" hint={`Dossier actuel : ${s.exports_dir_actual}`}><Text value={s.exports_dir} placeholder="Laisse vide pour le dossier Vidéos" onSave={v => set({ exports_dir: v.trim() })} /></Field>
       <Field label="Modèles IA" hint={`Dossier actuel : ${s.models_dir_actual}. Les modèles déjà téléchargés ne sont pas déplacés.`}><Text value={s.models_dir} placeholder="Laisse vide pour le dossier du logiciel" onSave={v => set({ models_dir: v.trim() })} /></Field>
       <div className="row"><button className="small" onClick={() => open('exports')}>Ouvrir les vidéos</button><button className="small" onClick={() => open('modeles')}>Ouvrir les modèles</button><button className="small" onClick={() => open('journaux')}>Ouvrir les journaux</button></div>
@@ -30,7 +31,7 @@ export default function Settings() {
     </section>
     <section><h2>Vidéo</h2><Field label="Moteur vidéo"><Select value={s.video_engine} options={[{ id: 'wan22_14b', name: 'Wan 2.2 14B, recommandé' }, { id: 'wan22_5b', name: 'Wan 2.2 5B, 720p mais plus lent' }]} onChange={v => set({ video_engine: v })} /></Field></section>
     <section><h2>Avancé</h2>
-      <Field label="Scénario écrit par"><Select value={s.llm_provider} options={[{ id: 'ollama', name: 'Ollama' }, { id: 'openai', name: 'LM Studio ou serveur compatible' }]} onChange={v => set({ llm_provider: v, llm_url: v === 'ollama' ? 'http://127.0.0.1:11434' : 'http://127.0.0.1:1234' })} /></Field>
+      <Field label="Scénario écrit par"><Select value={s.llm_provider} options={[{ id: 'ollama', name: 'Ollama' }, { id: 'openai', name: 'LM Studio ou serveur compatible' }]} onChange={v => set({ llm_provider: v, llm_url: v === 'ollama' ? 'http://127.0.0.1:11435' : 'http://127.0.0.1:1234' })} /></Field>
       <Field label="Adresse"><Text value={s.llm_url} onSave={v => set({ llm_url: v.trim() })} /></Field>
       <Field label="Modèle" hint={s.llm_models.length ? undefined : 'Le serveur ne répond pas, ou aucun modèle n\'est installé.'}><Select value={s.llm_model} options={[...new Set([s.llm_model, ...s.llm_models])].map(m => ({ id: m, name: m }))} onChange={v => set({ llm_model: v })} /></Field>
       <Field label="ComfyUI déjà installé" hint="Laisse vide pour utiliser celui du logiciel."><Text value={s.comfy_url} placeholder="http://127.0.0.1:8188" onSave={v => set({ comfy_url: v.trim() })} /></Field>

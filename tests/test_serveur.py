@@ -135,3 +135,35 @@ def test_scenario_avec_un_serveur_local(maison, fournisseur):
     assert sc["title"] and scenes and all(x["narration"] and x["visual"] for x in scenes)
     s.shutdown()
     llm._tags = (0, [])
+
+
+def test_le_modele_d_un_autre_logiciel_reste_charge(maison):
+    fermes = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self._r({"models": [{"name": "autre:7b"}, {"name": "m:latest"}]})
+
+        def do_POST(self):
+            fermes.append(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"])
+            self._r({})
+
+        def _r(self, o):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(o).encode())
+
+        def log_message(self, *_):
+            pass
+    s, url = serveur(H)
+    config.save({"llm_url": url, "llm_model": "m"})
+    llm.release()
+    s.shutdown()
+    assert fermes == ["m:latest"]
+
+
+def test_dossier_de_donnees_choisi(monkeypatch, tmp_path):
+    monkeypatch.delenv("FDV_HOME")
+    (tmp_path / "donnees.txt").write_text("\ufeff" + str(tmp_path / "gros disque") + "\n", "utf-8")
+    monkeypatch.setattr(config, "CHOICE", tmp_path / "donnees.txt")
+    assert config._default_home() == tmp_path / "gros disque"

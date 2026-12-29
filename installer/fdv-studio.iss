@@ -42,11 +42,11 @@ begin
     WizardForm.StatusLabel.Caption := 'Installation de Python, des bibliothèques et de FFmpeg (quelques minutes)...';
     Ok := Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\installer\install.ps1') + '"', '', SW_SHOW, ewWaitUntilTerminated, Code) and (Code = 0);
     if not Ok then
-      SuppressibleMsgBox('L''installation des composants a échoué. Vérifie ta connexion puis relance cet installateur. Le détail est dans ' + ExpandConstant('{localappdata}\FDVStudio\journaux\installation.log'), mbError, MB_OK, IDOK);
+      SuppressibleMsgBox('L''installation des composants a échoué. Vérifie ta connexion puis relance cet installateur. Le détail est dans ' + 'journaux\installation.log, dans le dossier de données indiqué par ' + ExpandConstant('{app}\donnees.txt'), mbError, MB_OK, IDOK);
   end;
 end;
 procedure CurUninstallStepChanged(S: TUninstallStep);
 begin
   if S = usPostUninstall then
-    SuppressibleMsgBox('Tes projets, tes voix et les modèles IA restent dans ' + ExpandConstant('{localappdata}\FDVStudio') + '. Supprime ce dossier si tu n''en as plus besoin.', mbInformation, MB_OK, IDOK);
+    SuppressibleMsgBox('Tes projets, tes voix et les modèles IA sont conservés. Leur emplacement est écrit dans ' + ExpandConstant('{app}\donnees.txt') + '. Supprime ce dossier si tu n''en as plus besoin.', mbInformation, MB_OK, IDOK);
 end;

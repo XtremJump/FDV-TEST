@@ -1,6 +1,7 @@
 ﻿# Installe ou répare FDV Studio dans le dossier qui contient ce script. Relançable sans risque.
 # -SansRaccourci : ne crée pas les raccourcis. -Dossier : dossier du logiciel (par défaut, le parent de ce script).
-param([string]$Dossier = (Split-Path -Parent $PSScriptRoot), [switch]$SansRaccourci)
+# -Donnees : dossier des modèles, voix et projets. Sans lui : le choix précédent, sinon un disque qui a assez de place.
+param([string]$Dossier = (Split-Path -Parent $PSScriptRoot), [string]$Donnees = '', [switch]$SansRaccourci)
 # Lancé depuis PowerShell 7, Windows PowerShell hérite de modules qui ne sont pas les siens.
 if ($PSVersionTable.PSVersion.Major -lt 6) { $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') }
 $ErrorActionPreference = 'Stop'
@@ -19,13 +20,27 @@ function Lancer {
     if ($code -ne 0) { throw "Commande en échec ($code) : $exe $reste" }
 }
 
-$donnees = if ($env:FDV_HOME) { $env:FDV_HOME } else { Join-Path $env:LOCALAPPDATA 'FDVStudio' }
+$choix = Join-Path $Dossier 'donnees.txt'
+if (-not $Donnees) {
+    if ($env:FDV_HOME) { $Donnees = $env:FDV_HOME }
+    elseif (Test-Path $choix) { $Donnees = [IO.File]::ReadAllText($choix).Trim() }
+    else {
+        $Donnees = Join-Path $env:LOCALAPPDATA 'FDVStudio'
+        $systeme = [IO.DriveInfo]::new($env:LOCALAPPDATA.Substring(0, 1))
+        if (-not (Test-Path $Donnees) -and $systeme.AvailableFreeSpace -lt 130GB) {
+            $grand = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -eq 'Fixed' -and $_.AvailableFreeSpace -ge 130GB } | Sort-Object AvailableFreeSpace -Descending | Select-Object -First 1
+            if ($grand) { $Donnees = Join-Path $grand.Name 'FDVStudio' }
+        }
+    }
+}
+[IO.File]::WriteAllText($choix, $Donnees)   # le raccourci et les mises à jour retrouvent ainsi les données
 $bin = Join-Path $donnees 'moteurs\bin'
 New-Item -ItemType Directory -Force $bin, (Join-Path $donnees 'journaux') | Out-Null
 $journal = Join-Path $donnees 'journaux\installation.log'
 try { Start-Transcript -Path $journal -Force | Out-Null } catch {}
 try {
     Etape 'Vérification de l''ordinateur'
+    Write-Host "Modèles, voix et projets : $Donnees"
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'Windows 64 bits est nécessaire.' }
     $libre = (Get-PSDrive ((Resolve-Path $donnees).Path.Substring(0, 1))).Free / 1GB
     if ($libre -lt 4) { throw "Il faut au moins 4 Go libres pour le logiciel (il reste $([int]$libre) Go)." }

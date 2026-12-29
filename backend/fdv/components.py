@@ -5,6 +5,9 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+
+import psutil
 
 from . import config, hardware
 from .downloads import extract, fetch
@@ -47,11 +50,36 @@ def _ollama_exe():
         return str(q) if q.exists() else None
 
 
-def start_ollama():
-    """Ouvre Ollama s'il est installé mais fermé."""
-    exe = _ollama_exe()
-    if config.load()["llm_provider"] == "ollama" and exe and not llm.reachable():
-        subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **config.NO_WINDOW)
+_ollama = None
+
+
+def start_ollama(wait=0):
+    """Ouvre un Ollama réservé au logiciel : son propre port et son propre dossier de modèles."""
+    global _ollama
+    s, exe = config.load(), _ollama_exe()
+    u = urlsplit(s["llm_url"])
+    if s["llm_provider"] == "ollama" and exe and u.hostname in ("127.0.0.1", "localhost") and not llm.reachable():
+        env = {**os.environ, "OLLAMA_HOST": f"127.0.0.1:{u.port or 11434}"}
+        if u.port != 11434:
+            env["OLLAMA_MODELS"] = str(config.models_dir() / "ollama")
+        config.LOGS.mkdir(parents=True, exist_ok=True)
+        with open(config.LOGS / "ollama.log", "w") as log:
+            _ollama = subprocess.Popen([exe, "serve"], stdout=log, stderr=log, env=env, **config.NO_WINDOW)
+    for _ in range(wait):
+        if llm.reachable():
+            return True
+        time.sleep(1)
+    return llm.reachable()
+
+
+def stop_ollama():
+    """Ne ferme que l'Ollama ouvert ici."""
+    global _ollama
+    p, _ollama = _ollama, None
+    if p and p.poll() is None:
+        for c in psutil.Process(p.pid).children(recursive=True):   # le modèle chargé vit dans un processus enfant
+            c.kill()
+        p.kill()
 
 
 def _run(ctx, args, log, lo, hi, message, cwd=None):
@@ -188,4 +216,4 @@ def _install_ollama(ctx, d, log):
             return
         time.sleep(1)
         ctx.check()
-    raise UserError("Ollama est installé mais ne répond pas encore. Ouvre-le depuis le menu Démarrer.")
+    raise UserError("Ollama est installé mais ne répond pas. Détail : journaux/ollama.log")

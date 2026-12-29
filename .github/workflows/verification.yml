@@ -64,6 +64,9 @@ jobs:
           $d = "$env:LOCALAPPDATA\Programs\FDVStudio"
           powershell -NoProfile -ExecutionPolicy Bypass -File installer\mettre-a-jour.ps1 -Dossier $d
           if ($LASTEXITCODE) { exit 1 }
+          $attendu = $env:FDV_HOME; Remove-Item Env:FDV_HOME
+          Push-Location "$d\backend"; $lu = & "$d\env\Scripts\python.exe" -c "from fdv import config; print(config.HOME)"; Pop-Location
+          if ($lu -ne $attendu) { throw "Dossier de données perdu : $lu" }
           if (Test-Path "$d\backend.ancien") { throw 'Ancienne version non nettoyée' }
       - uses: actions/upload-artifact@v4
         with: { name: FDV-Studio-Installation, path: sortie/*.exe }
