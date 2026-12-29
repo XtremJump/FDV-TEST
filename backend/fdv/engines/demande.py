@@ -110,7 +110,8 @@ FIELDS = {"sujet": "Sujet", "epoque": "Époque", "lieu": "Lieu", "environnement"
 
 def analyse(brief, src, ctx) -> dict:
     """Fiche d'interprétation, montrée à l'utilisateur et suivie par l'écriture, les images et le contrôle."""
-    from .script import S, TYPES, _arr, _obj
+    from .controle import CLIMATES
+    from .script import S, TYPES, _arr, _enum, _obj
     r = llm.ask_json("Tu es premier assistant réalisateur et documentaliste. Tu dépouilles une demande de vidéo avec précision, sans la déformer.", f"""Demande :
 « {brief['prompt']} »
 Type : {TYPES.get(brief['type'], ('',))[0]}. Durée : {brief['duration']} secondes.
@@ -119,8 +120,9 @@ Type : {TYPES.get(brief['type'], ('',))[0]}. Durée : {brief['duration']} second
 Remplis la fiche en français, en quelques mots par champ. Ce que la demande ne dit pas, choisis-le de façon cohérente avec l'époque, le lieu et les connaissances scientifiques.
 « exigences » : chaque chose expressément demandée qui doit se voir ou s'entendre, une par ligne, sans rien ajouter.
 « erreurs_a_eviter » : 4 à 8 erreurs visuelles précises et probables pour CE sujet (anachronisme, espèce d'une autre époque, mauvaise échelle, phénomène impossible), en anglais, sous forme de groupes nominaux courts.
+« climats » : le ou les climats où se passent les extérieurs, le principal d'abord (le nord de la Gaule est « tempere »). Un seul si le lieu est unique. Liste vide si tout est en intérieur.
 « choix » : si un mot de la demande a plusieurs sens, le sens retenu. Liste vide sinon.""",
-                     _obj(**{k: S for k in FIELDS}, exigences=_arr(S, hi=12), erreurs_a_eviter=_arr(S, hi=8), choix=_arr(S, hi=4)), temperature=.2, check=ctx.check)
+                     _obj(**{k: S for k in FIELDS}, exigences=_arr(S, hi=12), erreurs_a_eviter=_arr(S, hi=8), choix=_arr(S, hi=4), climats=_arr(_enum(CLIMATES), hi=3)), temperature=.2, check=ctx.check)
     return {k: v.strip() if isinstance(v, str) else [x.strip() for x in v if x.strip()] for k, v in r.items()}
 
 

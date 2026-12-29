@@ -14,6 +14,11 @@ MOVES = {"plan_large": ["travelling_avant", "zoom_avant", "pano_droite", "travel
          "epaule": ["fixe", "epaule", "zoom_avant", "mise_au_point"], "subjectif": ["epaule", "travelling_avant", "fixe"]}
 
 
+NATURE = {"tempere": "temperate European landscape, oak and beech trees, damp green grass, dark brown soil", "mediterraneen": "mediterranean landscape, olive trees and dry scrub, pale limestone",
+          "continental_froid": "cold continental landscape, birch and fir trees", "montagne": "high mountain landscape, bare rock and alpine meadow", "polaire": "polar landscape, ice and tundra",
+          "desert": "desert landscape, sand and bare rock", "savane": "African savanna landscape, dry yellow grass, acacia trees", "tropical": "tropical landscape, lush dense vegetation"}
+
+
 def direct(scenes, places=()):
     """Corrige cadrages, mouvements et transitions sur place. Renvoie les corrections, en clair."""
     notes, inside = [], {p["id"] for p in places if p.get("inside")}

@@ -170,8 +170,8 @@ def test_plan_rate_deux_fois_remplace_par_l_image(usine):
     assert a["clip"] is None and a["clip_refused"]["score"] == 3
     assert [t["score"] for t in a["clip_tries"]] == [2, 3] and all("six doigts" in t["issues"] for t in a["clip_tries"])
     assert all(s["assets"]["clip"] for s in plans(pid)[1:]) and usine.finis == usine.plans - 2 * (usine.plans // (n + 1))
-    fixed = db.get_project(pid)["doc"]["quality"]["fixed"]
-    assert any("remplacé par une image" in x["text"] and x["scene"] == 0 for x in fixed)
+    fixed = db.get_project(pid)["doc"]["quality"]["items"]
+    assert any("remplacé par son image" in x["text"] and x["level"] == "attention" and x["scene"] == 0 for x in fixed)
     fait = usine.plans
     lancer("generate", pid)
     assert usine.plans == fait                       # le plan refusé n'est pas retenté à chaque relance
@@ -525,19 +525,44 @@ def test_resultat_ecrit_apres_le_signal_de_fin(monkeypatch, tmp_path):
     assert (tmp_path / "a.png").read_bytes() == b"image" and len(reads) == 4
 
 
-def test_lieu_et_nombre_de_sujets_controles():
-    base = {"defects": [], "matches": True, "realism": 8, "fix": "", "region": "savane africaine", "region_ok": True, "region_fix": "", "asked": 0, "count": 4}
-    r = json.loads(json.dumps(base))
-    controle._place(r)
-    assert not r["defects"]
-    r = {**json.loads(json.dumps(base)), "region_ok": False, "region_fix": "oak trees, damp green meadow."}
-    controle._place(r)
-    assert controle.score(r, strict=True) < controle.PASS and r["fix"] == "oak trees, damp green meadow" and "savane africaine" in controle.words(r)
-    r = {**json.loads(json.dumps(base)), "asked": 3}
-    controle._place(r)
-    assert "4 au lieu de 3" in controle.words(r) and controle.score(r, strict=True) >= controle.PASS
-    mains = {**base, "defects": [{"kind": "mains", "severity": 2}]}
-    assert controle.score(mains, strict=True) < controle.PASS <= controle.score(mains)
+def test_lieu_et_nombre_de_sujets_compares_dans_le_code(monkeypatch):
+    vu = {"trees": "", "ground": "", "walls": "", "climate": "savane", "second": "desert", "people": 4}
+    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: dict(vu))
+    neuf = lambda: {"defects": [], "matches": True, "realism": 8, "fix": ""}
+    note = lambda r: controle.score(r, strict=True)
+    r = neuf()
+    controle._place(r, "", ["tempere"], 0)
+    assert note(r) < controle.PASS and "oak" in r["fix"]
+    r = neuf()
+    controle._place(r, "", ["savane"], 3)
+    assert "4 au lieu de 3" in controle.words(r) and note(r) < controle.PASS and r["fix"].startswith("exactly 3")
+    vu["people"] = 2
+    r = neuf()
+    controle._place(r, "", [], 1)                    # une silhouette de trop derrière un sujet seul : sans gravité
+    assert note(r) >= controle.PASS
+    mains = {**neuf(), "defects": [{"kind": "mains", "severity": 2}]}
+    assert note(mains) < controle.PASS <= controle.score(mains)
+
+
+@pytest.mark.parametrize("vrai", (True, False))
+def test_defaut_retenu_seulement_apres_un_second_avis(monkeypatch, maison, vrai):
+    """Cas réels : un liquide qui tombe du ciel doit être refusé, une fumée qui bouge ne doit pas l'être."""
+    def rep(system, user, schema, **k):
+        if "innocent" in schema["properties"]:
+            return {"evidence": "", "innocent": "", "real": vrai}
+        return {"seen": "", "ordinary": [], "pours": "a stream of liquid from the sky" if vrai else "no", "defects": [] if vrai else [{"kind": "fusion", "detail": "la fumée change", "severity": 3}], "alive": False}
+    monkeypatch.setattr(controle.llm, "ask_json", rep)
+    f = maison / "p.mp4"
+    audio.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=16", "-t", 5, "-pix_fmt", "yuv420p", f])
+    r = controle.review_clip(f, "a bowl", until=4)
+    assert (r["score"] < pipeline.KEEP_CLIP) == vrai and (r["score"] >= controle.PASS) != vrai
+
+
+def test_gens_qui_marchent_jamais_figes(usine, monkeypatch):
+    pid = prepare("cinema")
+    monkeypatch.setattr(controle, "review_clip", lambda *a, **k: {"score": 4, "defects": [{"kind": "fusion", "detail": "une main", "severity": 2}], "fix": "", "tech": [], "seen": "", "alive": True})
+    lancer("generate", pid)
+    assert all(s["assets"]["clip"] and s["assets"]["clip"]["score"] == 4 for s in plans(pid))
 
 
 def test_mains_toujours_ratees_eloignees_du_regard(usine, monkeypatch):
@@ -549,3 +574,8 @@ def test_mains_toujours_ratees_eloignees_du_regard(usine, monkeypatch):
     monkeypatch.setitem(pipeline.EFFORT, "equilibre", (2, 2, 0))
     lancer("generate", pid)
     assert len(usine.images) == 4 * n and "hands small in the frame" in usine.images[-1][0] and "hands small" not in usine.images[0][0]
+
+
+def test_climat_rappele_au_generateur():
+    d = {"brief": {"style": "photorealiste"}, "script": {"characters": [], "places": [{"id": "i", "name": "", "look": "Kitchen", "inside": True}], "intent": {"climats": ["tempere"]}}}
+    assert "oak" in script.compose_prompt(d, script.new_scene(visual="A hut")) and "oak" not in script.compose_prompt(d, script.new_scene(visual="A hut", place="i"))

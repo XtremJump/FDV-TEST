@@ -27,6 +27,7 @@ QUALITIES = {"rapide": ("Rapide", "Images animées par des mouvements de caméra
 # essais par image, passages de correction des images, reprises d'un plan animé
 EFFORT = {"rapide": (1, 1, 0), "equilibre": (2, 1, 1), "cinema": (3, 2, 1), "ultra": (4, 2, 2)}
 KEEP_CLIP = 5       # note sous laquelle une image nette vaut mieux qu'un plan animé raté
+KEEP_ALIVE = 3      # avec des gens ou des animaux : les figer en plein geste se voit plus qu'un défaut isolé
 
 
 def folder(pid) -> Path:
@@ -151,6 +152,12 @@ def wanted(doc, s) -> str:
     return s["visual"] + (f"\nCharacters: {people}" if people else "") + (f"\nTime and place: {intent.get('epoque', '')}, {intent.get('lieu', '')}" if intent.get("epoque") else "")
 
 
+def climates(doc, s) -> list:
+    """Climats admis pour ce plan. Rien à vérifier en intérieur."""
+    place = next((p for p in doc["script"].get("places", []) if p["id"] == s.get("place")), {})
+    return [] if place.get("inside") else (doc["script"].get("intent") or {}).get("climats") or []
+
+
 def avoid(doc):
     return (doc["script"].get("intent") or {}).get("erreurs_a_eviter") or []
 
@@ -257,7 +264,7 @@ def _judge_images(ctx, pid, sid) -> float | None:
     for t in im["tries"]:
         if t.get("seen") or not (folder(pid) / t["file"]).exists():
             continue
-        r = judge(pid, controle.review_image, folder(pid) / t["file"], wanted(d, s), avoid=avoid(d), refs=refs, photo=is_photo(d), check=ctx.check)
+        r = judge(pid, controle.review_image, folder(pid) / t["file"], wanted(d, s), avoid=avoid(d), refs=refs, climates=climates(d, s), photo=is_photo(d), check=ctx.check)
         if r is None:
             return None
         t.update(keep(r), seen=True)
@@ -337,7 +344,7 @@ def do_clips(ctx, pid, sids, force=False):
         for j, sid in enumerate(left):
             ctx.span(a + (b - a) * .92 * j / len(left), a + (b - a) * .92 * (j + 1) / len(left))
             ctx.progress(0, ("Vidéo" if not turn else "Nouvelle prise") + f" {j + 1} sur {len(left)}")
-            best.setdefault(sid, []).append({"files": _shoot(ctx, pid, sid, base + turn), "score": None, "issues": "", "take": turn})
+            best.setdefault(sid, []).append({"files": _shoot(ctx, pid, sid, base + turn, turn > 0), "score": None, "issues": "", "take": turn})
         again = []
         for j, sid in enumerate(left):
             t = best[sid][-1]
@@ -348,8 +355,8 @@ def do_clips(ctx, pid, sids, force=False):
             if see:
                 ctx.span(a + (b - a) * (.92 + .08 * j / len(left)), a + (b - a) * (.92 + .08 * (j + 1) / len(left)))
                 ctx.progress(0, f"Contrôle du plan {j + 1} sur {len(left)}")
-                r = judge(pid, controle.review_clip, raw, wanted(d, s) + "\nMovement: " + s["motion_prompt"], photo=is_photo(d), check=ctx.check)
-                t.update({k: v for k, v in keep(r).items() if k != "fix"})
+                r = judge(pid, controle.review_clip, raw, wanted(d, s) + "\nMovement: " + s["motion_prompt"], until=clip_plan(d, s)["place"]["duration"], photo=is_photo(d), check=ctx.check)
+                t.update({k: v for k, v in keep(r).items() if k != "fix"}, alive=bool(r and r.get("alive")))
             else:
                 t["issues"] = " ; ".join(controle.measure_clip(raw))
             # Gardé tout de suite : on sait pourquoi une prise a été refusée, même si le calcul est interrompu.
@@ -367,7 +374,7 @@ def do_clips(ctx, pid, sids, force=False):
     ctx.span(lo, hi)
 
 
-def _shoot(ctx, pid, sid, take) -> list:
+def _shoot(ctx, pid, sid, take, calm=False) -> list:
     """Une prise. Un plan long est prolongé : chaque suite repart de la dernière image. Un morceau déjà calculé est repris."""
     d = doc_of(pid)
     s = db.scene_of(d, sid)
@@ -387,7 +394,9 @@ def _shoot(ctx, pid, sid, take) -> list:
                 so_far = _glue(files, base / f"{sid}-avant.mp4", 9, 25) if files else None
                 r = comfy.talk(c["prompt"] + ". The person speaks naturally, precise lip movements, small head movements, blinking", fmt, seed, src, sound, f, ctx, so_far)
             else:
-                r = comfy.clip(c["prompt"], fmt, seed, src, f, ctx)
+                # Une seconde prise demande moins : c'est le mouvement en trop qui fait apparaître des choses.
+                still = ". Very little happens: only the slightest natural movement, every object stays exactly where it is, nothing enters the picture" if calm else ""
+                r = comfy.clip(c["prompt"] + still, fmt, seed, src, f, ctx)
             db.log_generation(pid, sid, "vidéo", c["engine"], r["seconds"], r["vram_mb"])
         files.append(f)
         if not c["talk"] and p + 1 < parts:
@@ -415,7 +424,7 @@ def _join(pid, sid, files, c):
 def _keep_clip(ctx, pid, sid, t, force):
     d = doc_of(pid)
     c = clip_plan(d, db.scene_of(d, sid))
-    if t["score"] is not None and t["score"] < KEEP_CLIP and not force and not c["talk"]:
+    if t["score"] is not None and t["score"] < (KEEP_ALIVE if t.get("alive") else KEEP_CLIP) and not force and not c["talk"]:
         patch_scene(pid, sid, lambda x: x["assets"].update(clip=None, clip_refused={"sig": c["sig"], "issues": t["issues"], "score": t["score"]}))
         return
     rel, done = f"plans/{sid}-{c['sig']}-{int(time.time())}.mp4", []
@@ -602,7 +611,7 @@ def quality(rows, doc, mix=None) -> dict:
         if cl and cl.get("takes", 1) > 1:
             fixed.append({"text": f"Plan animé refait, prise {cl['takes']} gardée", "scene": i})
         if no and not cl:
-            fixed.append({"text": f"Plan animé écarté et remplacé par une image en mouvement : {no['issues'] or 'défaut visible'}", "scene": i})
+            add("attention", "Image", f"Plan animé raté, remplacé par son image avec un mouvement de caméra : {no['issues'] or 'défaut visible'}", i)
         for l in (a.get("voice") or {}).get("lines", []):
             if l.get("takes", 1) > 1 and not l.get("doubt"):
                 fixed.append({"text": f"Phrase relue {l['takes']} fois jusqu'à une prononciation correcte : « {l['text'][:60]} »", "scene": i})

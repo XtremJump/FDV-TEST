@@ -105,7 +105,10 @@ def compose_prompt(doc, sc) -> str:
     people = {c["id"]: c for c in doc["script"].get("characters", [])}
     who = "; ".join(f"{people[c]['name']}: {people[c]['look']}" for c in sc["characters"] if c in people)
     place = next((p for p in doc["script"].get("places", []) if p["id"] == sc.get("place")), None)
-    bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, place and "Location: " + _no_gear(place["look"], False).strip().rstrip("."),
+    zone = next(iter((doc["script"].get("intent") or {}).get("climats") or []), None)
+    # Sans rappel du climat, le générateur dessine par défaut une savane autour d'une hutte.
+    nature = cinema.NATURE.get(zone, "") if not (place or {}).get("inside") else ""
+    bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, place and "Location: " + _no_gear(place["look"], False).strip().rstrip("."), nature,
             _no_gear(sc["light"]) or place and _no_gear(place.get("light", "")), _no_gear(doc["script"].get("look", "")), cinema.DEPTH.get(sc["shot"], "") if kind in REAL_STYLES else "",
             style, REAL if kind in REAL_STYLES else "", sc.get("fix", "").strip().rstrip(".")]
     return ". ".join(b.strip().rstrip(".") for b in bits if b) + ". No text, no watermark, no logo."
@@ -239,7 +242,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
 « transition » mène au plan suivant : le plus souvent « coupe », « fondu » entre deux idées, « noir » en fin de partie. Varie les cadrages et les mouvements."""
             res = llm.ask_json(system, ask, _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
             got = _spoken(res)
-            if got < words * .65 and brief["type"] not in ("musical", "film"):
+            if got < words * .85 and brief["type"] not in ("musical", "film"):
                 again = llm.ask_json(system, ask + f"\n\nTa version précédente était trop courte ({got} mots). Développe {'les dialogues' if talk else 'la narration'} jusqu'à {words} mots.",
                                      _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
                 if _spoken(again) > got:

@@ -178,7 +178,9 @@ def render(doc, folder: Path, out: Path, ctx, *, size, codec="h264", subs=None, 
             raise UserError(f"Le fichier image ou vidéo du plan {i + 1} a disparu : {media['file']}")
         frames = lay[i]["frames"] + (tr[i - 1] // 2 if i else 0) + (tr[i] // 2 if i < len(tr) else 0)
         smooth = not draft and src.suffix.lower() not in IMAGES and media.get("origin") == "ia"
-        args = dict(frames=frames, size=size, camera=s["camera"], grade=s["grade"] or b.get("grade"), speed=s["clip_speed"], smooth=smooth)
+        # Un plan prévu animé et remplacé par son image ne doit jamais rester immobile.
+        camera = "zoom_avant" if a.get("clip_refused") and not a.get("clip") and s["camera"] == "fixe" else s["camera"]
+        args = dict(frames=frames, size=size, camera=camera, grade=s["grade"] or b.get("grade"), speed=s["clip_speed"], smooth=smooth)
         f = cache / f"plan-{_hash(_stamp(src), args, hardware.nvenc())}.mp4"
         shots.append(f)
         if not f.exists() and f not in [t[1] for t in todo]:

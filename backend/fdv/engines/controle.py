@@ -124,20 +124,49 @@ _GUIDE = """Work in this order.
 Every "where" and "detail" is written in French."""
 
 
-_PLACE = """
-7. "region": looking only at the vegetation, soil, light and buildings of picture 1, which real region and climate of the world does it look like? One short phrase, in French.
- "region_ok": could it really be the requested place and period? False if the plants, soil or building materials belong elsewhere. True if no place is requested or if the background cannot be judged.
- "region_fix": if false, the vegetation, soil and building materials that must be seen instead, in English, 15 words maximum. Otherwise empty.
-8. "asked": number of people or animals that the request states explicitly, 0 if it gives no exact number. "count": number really visible in picture 1."""
+CLIMATES = {"tempere": "temperate: oak or beech woods, damp green grass, dark soil", "mediterraneen": "mediterranean: olive trees, garrigue, pale dry stone", "continental_froid": "cold continental: birch, fir, steppe, snow",
+            "montagne": "high mountains: rock, alpine meadows, snow peaks", "polaire": "ice and tundra", "desert": "desert: sand, bare rock, no trees", "savane": "savanna: ochre earth, dry yellow grass, flat-topped acacia trees",
+            "tropical": "tropical: palms, bamboo, jungle, red earth", "ville": "city, almost no vegetation", "mer": "open sea or under water", "espace": "outer space or another planet", "invisible": "indoors, or background too blurred or too close to tell"}
+
+_PLACE = """You are a geographer and botanist. Look only at the plants, soil and buildings of this picture. Do not guess what the author wanted.
+"trees": the trees and plants that you really see. "ground": colour and nature of the soil. "walls": building materials.
+"climate": the climate zone where such a landscape exists. "second": another possible zone, or the same one.
+"people": number of persons or large animals in the foreground or middle distance. Do not count tiny or blurred silhouettes far away."""
 
 
-def _place(r):
-    """Le lieu et le nombre de sujets sont demandés à part : interrogé seulement sur les « défauts », le modèle laisse passer une savane en Gaule."""
-    if r.get("region_ok") is False:
-        r["defects"].append({"kind": "lieu", "where": "", "detail": f"on dirait : {r['region'][:80]}", "severity": 2})
-        r["fix"] = ". ".join(x for x in (r["region_fix"].strip().rstrip("."), r["fix"].strip()) if x)
-    if 0 < r.get("asked", 0) <= 8 and r["count"] != r["asked"] and not any(d["kind"] == "sujet" for d in r["defects"]):
-        r["defects"].append({"kind": "sujet", "where": "", "detail": f"{r['count']} au lieu de {r['asked']}", "severity": 2})
+def _place(r, view, climates, asked, check=None):
+    """Le lieu et le nombre de sujets sont regardés à part, sans dire au modèle ce qu'on attend : sinon il répond ce qu'on espère. La comparaison est faite ici."""
+    from .script import I, S, _enum, _obj
+    p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(CLIMATES), second=_enum(CLIMATES), people=I), temperature=.1, check=check, images=[view])
+    if climates and "invisible" != p["climate"] and not {p["climate"], p["second"]} & set(climates):
+        r["defects"].append({"kind": "lieu", "where": "", "detail": f"paysage de type {p['climate']}", "severity": 2})
+        r["fix"] = ". ".join(x for x in (CLIMATES[climates[0]].split(": ", 1)[-1], r["fix"].strip()) if x)
+    if 0 < asked <= 8 and p["people"] != asked:
+        r["defects"] = [d for d in r["defects"] if d["kind"] != "sujet"]
+        # Un figurant de trop autour d'un sujet seul gêne peu ; trois guerriers devenus quatre contredisent la narration.
+        r["defects"].append({"kind": "sujet", "where": "", "detail": f"{p['people']} au lieu de {asked}", "severity": 3 if asked > 1 or not p["people"] else 1})
+        r["fix"] = f"exactly {asked} " + ("people or animals" if asked > 1 else "person or animal") + (". " + r["fix"] if r["fix"] else "")
+    return p
+
+
+# --- second avis ---
+_NORMAL = {"mains": "Fingers side by side, closed, gripping, bent, dirty, partly hidden or out of focus are NORMAL. Real only if you can count more than five fingers on one hand, or if a clearly visible, sharp finger melts into another or into an object.",
+           "visage": "Shadow, dirt, wrinkles, profile view and blur are NORMAL. Real only if an eye, nose or mouth is missing, doubled or melted.",
+           "anatomie": "Limbs hidden behind a body, an object or grass are NORMAL. Real only if a limb is clearly extra, cut or fused."}
+_NORMAL["double"] = _NORMAL["anatomie"]
+
+
+def _confirm(views, claim, normal, check=None) -> bool:
+    """Un collègue affirme un défaut : est-il vraiment là ? Le modèle répète volontiers « doigts fusionnés » devant des mains correctes."""
+    from .script import S, _obj
+    r = llm.ask_json("You are the fair chief inspector of a film studio. Your colleague reports many defects that do not exist. You check each report with your own eyes before anything is thrown away.",
+                     f"""Your colleague's report: "{claim}"
+
+{normal}
+"evidence": describe precisely what is really visible at that place, without repeating the report.
+"innocent": the most ordinary explanation of what the colleague saw.
+"real": true only if the evidence cannot be explained in an ordinary way and an attentive viewer would notice it.""", _obj(evidence=S, innocent=S, real={"type": "boolean"}), temperature=.1, check=check, images=views)
+    return bool(r["real"])
 
 
 def score(r, tech=(), photo=True, strict=False) -> float:
@@ -151,10 +180,10 @@ def score(r, tech=(), photo=True, strict=False) -> float:
     return round(max(0, min(10, s)), 1)
 
 
-def review_image(src, wanted, *, avoid=(), refs=(), photo=True, check=None) -> dict:
+def review_image(src, wanted, *, avoid=(), refs=(), climates=(), photo=True, check=None) -> dict:
     """Examine une image. wanted : ce qu'elle doit montrer. refs : portraits ou décor de référence. Renvoie {score, defects, fix, tech}."""
-    from .script import I, S
-    tech = measure_image(src)
+    from .script import I
+    tech, tiles = measure_image(src), []
     with tempfile.TemporaryDirectory() as t:
         views = [_shot(src, t, "all")]
         # Deux moitiés agrandies : une main ou un visage y occupe assez de place pour être jugé.
@@ -165,9 +194,15 @@ def review_image(src, wanted, *, avoid=(), refs=(), photo=True, check=None) -> d
         ref = [_shot(r, t, f"r{k}", side=640) for k, r in enumerate(list(refs)[:2])]
         ask = (f"Picture 1 is the whole picture. Pictures 2 and 3 are enlarged halves of the SAME picture, to inspect details: they are not extra subjects.\n"
                + (f"The last {len(ref)} picture(s) are references: the same character or place must be recognisable in picture 1. Report a clear difference as continuite.\n" if ref else "")
-               + f"\nRequested picture:\n{wanted}\n" + (f"\nTypical mistakes for this topic: {'; '.join(avoid)}\n" if avoid else "") + "\n" + _GUIDE + _PLACE)
-        r = _ask(ask, views + ref, check, {"region": S, "region_ok": {"type": "boolean"}, "region_fix": S, "asked": I, "count": I})
-        _place(r)
+               + f"\nRequested picture:\n{wanted}\n" + (f"\nTypical mistakes for this topic: {'; '.join(avoid)}\n" if avoid else "") + "\n" + _GUIDE + '\n7. "asked": number of people or animals that the request states explicitly for the main group, 0 if it gives no exact number.')
+        r = _ask(ask, views + ref, check, {"asked": I})
+        if not photo:
+            r["defects"] = [d for d in r["defects"] if d["kind"] not in PHOTO_ONLY]
+        for d in [d for d in r["defects"] if d["kind"] in _NORMAL and d["severity"] >= 2 and "têtes sur un seul corps" not in d["detail"]][:3]:
+            tiles = tiles or [_shot(src, t, f"q{k}", vf=f"crop=iw*0.55:ih*0.55:iw*{x}:ih*{y}") for k, (x, y) in enumerate(((0, 0), (.45, 0), (0, .45), (.45, .45)))]
+            if not _confirm(views[:1] + tiles, f"{KINDS[d['kind']]} : {d['where']}, {d['detail']}", "Picture 1 is the whole picture, the others are its four enlarged corners.\n" + _NORMAL[d["kind"]], check):
+                d["severity"] = 1
+        _place(r, views[0], climates, r.get("asked", 0), check)
     return {"score": score(r, tech, photo, strict=True), "defects": r["defects"], "fix": r["fix"].strip()[:200], "tech": tech, "seen": r["seen"], "realism": r["realism"], "matches": r["matches"]}
 
 
@@ -191,21 +226,60 @@ Then "best": the number (1 to {len(files)}) of the one a demanding director woul
     return min(len(files), max(1, r["best"])) - 1
 
 
-def review_clip(src, wanted, *, photo=True, check=None) -> dict:
-    """Examine un plan animé sur cinq instants : ce qui change de forme entre deux instants est un défaut."""
+MOVES = {"apparition": "Quelque chose apparaît ou tombe de nulle part", "physique": "Un objet bouge tout seul ou contre la physique", "fusion": "Un corps ou un objet fond, se divise ou se déforme",
+         "identite": "Une personne change de visage ou de vêtements", "epoque": "Anachronisme", "artificiel": "Rendu artificiel"}
+FATAL = {"apparition", "physique", "fusion"}         # aucune allure générale ne les rachète
+
+_CLIP = """These {n} pictures are successive instants of ONE continuous shot, in order. Requested shot:
+{wanted}
+
+Work in this order.
+1. "seen": what happens from the first to the last instant.
+2. "ordinary": every difference that is ordinary in a real film: the camera moves, turns or gets closer, so everything shifts, grows or leaves the frame; people and animals walk, turn, blink; smoke, fire, water, dust, clouds, hair, cloth and light change shape; motion blur.
+3. "pours": is there a stream of liquid, sand or matter that starts in empty air, or an object that enters without anyone carrying it? Say what and where, or "no".
+4. "defects": only what is impossible in a real film and is NOT in your "ordinary" list. kind: apparition = matter or object coming from nowhere, physique = object that moves, tips or floats by itself, fusion = body or solid object that melts, splits, or gains or loses a limb,
+ identite = the same person gets another face or other clothes, epoque = object from the wrong period, artificiel = turns into CGI or a painting. severity: 3 = any viewer would notice at once, 2 = on a second look, 1 = minor. "detail" in French, one short phrase. Empty list if nothing is wrong.
+5. "alive": are people or animals visible in the shot?"""
+
+
+def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
+    """Examine un plan animé, sur la seule partie montée (until, en secondes). Deux lectures à des instants différents, puis chaque défaut grave est revérifié :
+    une prise coûte six minutes, elle n'est jugée ratée que sur un défaut sûr."""
     from .render import probe
+    from .script import I, S, _arr, _enum, _obj
     tech, dur = measure_clip(src), probe(src)["duration"]
+    end = min(dur, until or dur) - .08
+    found, alive, seen = {}, False, ""
     with tempfile.TemporaryDirectory() as t:
-        views = [_shot(src, t, str(k), at=dur * f, side=768) for k, f in enumerate((0, .25, .5, .75, .94))]
-        r = _ask(f"These 5 pictures are successive instants of ONE continuous shot, in order. Requested shot:\n{wanted}\n\n"
-                 "Compare them carefully: the same subjects must keep their identity, number, shape, limbs and size. Report anything that melts, splits, merges, appears or disappears without reason, "
-                 "grows an extra limb or moves in a physically impossible way. Normal movement, a camera move and motion blur are not defects.\n\n" + _GUIDE, views, check)
-    return {"score": score(r, tech, photo), "defects": r["defects"], "fix": r["fix"].strip()[:200], "tech": tech, "seen": r["seen"], "realism": r["realism"], "matches": r["matches"]}
+        for turn, marks in enumerate(((0, .25, .5, .75, 1), (0, .12, .37, .62, .87))):
+            views = [_shot(src, t, f"{turn}{k}", at=end * f, side=768) for k, f in enumerate(marks)]
+            r = llm.ask_json(_SYS, _CLIP.format(n=len(views), wanted=wanted), _obj(seen=S, ordinary=_arr(S, hi=8), pours=S, defects=_arr(_obj(kind=_enum(MOVES), detail=S, severity=I), hi=5), alive={"type": "boolean"}),
+                             temperature=.1, check=check, images=views)
+            seen, alive = seen or r["seen"], alive or r["alive"]
+            if not re.match(r"\W*(no|none|non)\b", r["pours"], re.I) and not any(d["kind"] == "apparition" for d in r["defects"]):
+                r["defects"].append({"kind": "apparition", "detail": r["pours"][:120], "severity": 2})
+            for d in r["defects"]:
+                d["severity"] = min(3, max(1, d["severity"]))
+                if d["kind"] in PHOTO_ONLY and not photo:
+                    continue
+                old = found.get(d["kind"])
+                found[d["kind"]] = {**(d if not old or d["severity"] > old["severity"] else old), "views": (old or {}).get("views") or views}
+        for d in found.values():
+            if d["severity"] >= 2 and not _confirm(d["views"], f"{MOVES[d['kind']]} : {d['detail']}",
+                                                   "The pictures are successive instants of one film shot. A moving camera, walking people, smoke, fire, dust, water, cloth, hair, changing light and motion blur are NORMAL. "
+                                                   "Matter pouring out of empty air, a solid object that changes shape or moves by itself, or a body part that appears or vanishes in full view is NOT normal.", check):
+                d["severity"] = 1
+    defects = [{"kind": d["kind"], "where": "", "detail": d["detail"], "severity": d["severity"]} for d in found.values()]
+    s = 10 - sum(.4 if d["severity"] == 1 else (6 if d["kind"] in FATAL else 4 if d["severity"] == 3 else 1.5) for d in defects) - 3 * len(tech)
+    return {"score": round(max(0, s), 1), "defects": defects, "fix": "", "tech": tech, "seen": seen, "alive": alive}
+
+
+NAMES = {**MOVES, **KINDS}
 
 
 def words(r) -> str:
     """Défauts d'un examen, lisibles d'un coup d'œil."""
-    return " ; ".join(list(r.get("tech", [])) + [f"{KINDS[d['kind']]} ({d['detail']})" if d["detail"] else KINDS[d["kind"]] for d in r.get("defects", []) if d["severity"] >= 2])
+    return " ; ".join(list(r.get("tech", [])) + [f"{NAMES[d['kind']]} ({d['detail']})" if d["detail"] else NAMES[d["kind"]] for d in r.get("defects", []) if d["severity"] >= 2])
 
 
 # --- vidéo finale ---
@@ -241,10 +315,8 @@ def final(video, doc, lay, mix=None) -> list[dict]:
             faults += 1
             add("defaut", "Montage", f"Écran noir de {d:.1f} s à {a:.1f} s".replace(".", ","), at(a))
     for a in re.findall(r"freeze_start: ([\d.]+)", j):
-        k = at(float(a))
-        if doc["scenes"][k]["camera"] != "fixe":
-            faults += 1
-            add("attention", "Montage", f"Image immobile à {float(a):.0f} s", k)
+        faults += 1
+        add("attention", "Montage", f"Image immobile à {float(a):.0f} s", at(float(a)))
     if not faults:
         add("ok", "Montage", "Aucun écran noir ni image figée")
     voiced = any((s["assets"].get("voice") or {}).get("file") for s in doc["scenes"])
