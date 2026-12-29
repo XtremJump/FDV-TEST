@@ -1,0 +1,43 @@
+"""Mise en scène : règles de cadrage, de profondeur de champ et de mouvement appliquées après l'écriture.
+Le modèle propose, ces règles corrigent : pas de raccord répété, pas de mouvement impossible, pas d'agitation inutile."""
+WIDE, CLOSE = {"plan_large", "aerien", "plongee"}, {"gros_plan", "tres_gros_plan", "epaule"}
+# Rendu optique attendu, sans jamais nommer de matériel : le générateur d'images le dessinerait.
+DEPTH = {"plan_large": "deep focus from foreground to horizon, layered depth", "aerien": "deep focus, atmospheric haze in the distance", "plongee": "deep focus",
+         "plan_moyen": "subject sharp, background gently soft", "contre_plongee": "subject sharp against the sky", "subjectif": "natural eye-level perspective",
+         "gros_plan": "very shallow depth of field, creamy soft background", "tres_gros_plan": "razor-thin depth of field, fine surface detail", "epaule": "foreground shoulder blurred, subject sharp"}
+# Mouvements possibles selon le cadrage, du plus naturel au moins naturel.
+MOVES = {"plan_large": ["travelling_avant", "zoom_avant", "pano_droite", "travelling_lateral", "aerien", "fixe", "zoom_arriere", "pano_gauche", "travelling_arriere", "haut", "bas"],
+         "aerien": ["aerien", "travelling_avant", "zoom_arriere", "pano_droite", "pano_gauche"],
+         "plongee": ["zoom_avant", "aerien", "fixe", "bas"], "contre_plongee": ["haut", "zoom_avant", "fixe", "travelling_avant"],
+         "plan_moyen": ["zoom_avant", "travelling_lateral", "epaule", "travelling_avant", "fixe", "orbite", "travelling_arriere", "pano_droite", "pano_gauche", "mise_au_point"],
+         "gros_plan": ["zoom_avant", "fixe", "mise_au_point", "epaule", "travelling_lateral"], "tres_gros_plan": ["fixe", "zoom_avant", "mise_au_point"],
+         "epaule": ["fixe", "epaule", "zoom_avant", "mise_au_point"], "subjectif": ["epaule", "travelling_avant", "fixe"]}
+
+
+def direct(scenes, places=()):
+    """Corrige cadrages, mouvements et transitions sur place. Renvoie les corrections, en clair."""
+    notes, inside = [], {p["id"] for p in places if p.get("inside")}
+    for i, s in enumerate(scenes):
+        prev, before = scenes[i - 1] if i else None, (s["shot"], s["camera"], s["transition"])
+        if s.get("place") in inside and s["shot"] == "aerien":
+            s["shot"] = "plan_large"                       # pas de vue aérienne dans une pièce
+        if s.get("dialogue") and s["shot"] in WIDE and any(d.get("who") for d in s["dialogue"]):
+            s["shot"] = "plan_moyen"                       # on voit les lèvres de celui qui parle
+        if prev and s["shot"] == prev["shot"] and (i < 2 or scenes[i - 2]["shot"] == s["shot"] or s.get("place") and s.get("place") == prev.get("place")):
+            # Même cadre deux fois au même endroit : le raccord saute aux yeux. On change nettement de taille de plan.
+            s["shot"] = "plan_moyen" if s["shot"] in WIDE | CLOSE else "gros_plan" if s.get("characters") else "plan_large"
+        ok = MOVES.get(s["shot"], MOVES["plan_moyen"])
+        if s.get("dialogue"):
+            ok = [m for m in ("fixe", "zoom_avant", "epaule") if m in ok or m == "fixe"]
+        if s.get("place") in inside:
+            ok = [m for m in ok if m != "aerien"]
+        if s["camera"] not in ok or prev and s["camera"] == prev["camera"] != "fixe":
+            s["camera"] = next((m for m in ok if not prev or m != prev["camera"]), ok[0])
+        nxt = scenes[i + 1] if i + 1 < len(scenes) else None
+        if nxt and s["transition"] in ("zoom", "cercle", "pixels", "glisse"):
+            s["transition"] = "coupe"                      # effets de diaporama : jamais dans un film
+        if nxt and s["transition"] != "coupe" and s.get("place") and s.get("place") == nxt.get("place") and s.get("chapter") == nxt.get("chapter"):
+            s["transition"] = "coupe"                      # un fondu annonce un changement de lieu ou de temps
+        if before != (s["shot"], s["camera"], s["transition"]):
+            notes.append(i)
+    return notes

@@ -24,6 +24,22 @@ def z_image(prompt, w, h, seed):
     }, "out"
 
 
+def moss_image(prompt, w, h, seed):
+    """MOSS-Image : 25 étapes avec guidage, plus lent que Z-Image Turbo."""
+    return {
+        "unet": n("UNETLoader", unet_name="moss_image_sft_int8_convrot.safetensors", weight_dtype="default"),
+        "clip": n("CLIPLoader", clip_name="qwen3.5_9b_w4a8_gptq.safetensors", type="moss_image", device="default"),
+        "vae": n("VAELoader", vae_name="flux2-vae.safetensors"),
+        "pos": n("CLIPTextEncode", text=prompt, clip=["clip", 0]),
+        "neg": n("CLIPTextEncode", text="", clip=["clip", 0]),
+        "latent": n("EmptyFlux2LatentImage", width=w, height=h, batch_size=1),
+        "sampler": n("KSampler", model=["unet", 0], seed=seed, steps=25, cfg=2.5, sampler_name="er_sde", scheduler="simple", positive=["pos", 0], negative=["neg", 0],
+                     latent_image=["latent", 0], denoise=1.0),
+        "decode": n("VAEDecode", samples=["sampler", 0], vae=["vae", 0]),
+        "out": n("SaveImage", images=["decode", 0], filename_prefix="fdv/image"),
+    }, "out"
+
+
 def klein(prompt, w, h, seed, refs=()):
     """FLUX.2 klein : avec des images de référence, garde le visage et la tenue des personnages."""
     g = {
@@ -94,9 +110,71 @@ def wan22_5b(prompt, w, h, seed, image, frames=121):
     return _video_out(g, ["ks", 0], 24)
 
 
+def wan22_14b_hd(prompt, w, h, seed, image, frames=81):
+    """Wan 2.2 14B sans accélérateur : 20 étapes avec guidage, en 720p. Réservé aux cartes de 24 Go et plus."""
+    g, _ = wan22_14b(prompt, w, h, seed, image, frames)
+    for k, name in (("h", "high"), ("l", "low")):
+        del g[f"lora_{k}"]
+        g[f"unet_{k}"] = n("UNETLoader", unet_name=f"wan2.2_i2v_{name}_noise_14B_fp8_scaled.safetensors", weight_dtype="default")
+        g[f"ms_{k}"]["inputs"].update(model=[f"unet_{k}", 0], shift=8.0)
+        g[f"ks_{k}"]["inputs"].update(steps=20, cfg=3.5)
+    g["ks_h"]["inputs"]["end_at_step"] = g["ks_l"]["inputs"]["start_at_step"] = 10
+    g["ks_l"]["inputs"]["end_at_step"] = 10000
+    return g, "out"
+
+
+def nettete(video, fps, relay=True, rife=True):
+    """Affine un plan déjà calculé : images intermédiaires par RIFE, puis définition doublée par RelayVSR."""
+    g = {"load": n("LoadVideo", file=video), "parts": n("GetVideoComponents", video=["load", 0])}
+    img = ["parts", 0]
+    if relay:   # avant RIFE : deux fois moins d'images à agrandir
+        g |= {"unet": n("UNETLoader", unet_name="relayvsr_x2_lightx2v_int8_convrot.safetensors", weight_dtype="default"),
+              "vsrvae": n("VAELoader", vae_name="relayvsr_flash_vae_x2_fp32.safetensors"),
+              "cond": n("RelayVSRConditioning", model=["unet", 0], images=img),
+              "ks": n("KSampler", model=["unet", 0], seed=42, steps=1, cfg=1.0, sampler_name="euler", scheduler="simple", positive=["cond", 0], negative=["cond", 0],
+                      latent_image=["cond", 1], denoise=1.0),
+              "up": n("VSRDecode", vae=["vsrvae", 0], samples=["ks", 0], images=img, detail=1.0)}
+        img = ["up", 0]
+    if rife:
+        g |= {"rife": n("FrameInterpolationModelLoader", model_name="rife_v4.26.safetensors"),
+              "inter": n("FrameInterpolate", interp_model=["rife", 0], images=img, multiplier=2)}
+        img, fps = ["inter", 0], fps * 2
+    return _save_video(g, img, fps)
+
+
+def infinitetalk(prompt, w, h, seed, image, audio, frames=81, previous=None):
+    """Fait parler le personnage d'une image d'après un enregistrement, à 25 images par seconde. previous : plan à prolonger."""
+    g = {
+        "unet": n("UnetLoaderGGUF", unet_name="wan2.1-i2v-14b-480p-Q4_K_S.gguf"),
+        "lora": n("LoraLoaderModelOnly", model=["unet", 0], lora_name="lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors", strength_model=1.0),
+        "patch": n("ModelPatchLoader", name="wan2.1_infiniteTalk_single_fp16.safetensors"),
+        "clip": n("CLIPLoader", clip_name="umt5_xxl_fp8_e4m3fn_scaled.safetensors", type="wan", device="default"),
+        "vae": n("VAELoader", vae_name="wan_2.1_vae.safetensors"),
+        "img": n("LoadImage", image=image),
+        "son": n("LoadAudio", audio=audio),
+        "oreille": n("AudioEncoderLoader", audio_encoder_name="wav2vec2-chinese-base_fp16.safetensors"),
+        "ecoute": n("AudioEncoderEncode", audio_encoder=["oreille", 0], audio=["son", 0]),
+        "pos": n("CLIPTextEncode", text=prompt, clip=["clip", 0]),
+        "neg": n("ConditioningZeroOut", conditioning=["pos", 0]),
+        "talk": n("WanInfiniteTalkToVideo", mode="single_speaker", model=["lora", 0], model_patch=["patch", 0], positive=["pos", 0], negative=["neg", 0], vae=["vae", 0],
+                  width=w, height=h, length=frames, audio_encoder_output_1=["ecoute", 0], motion_frame_count=9, audio_scale=1.0, start_image=["img", 0]),
+        "ks": n("KSampler", model=["talk", 0], seed=seed, steps=6, cfg=1.0, sampler_name="euler", scheduler="normal", positive=["talk", 1], negative=["talk", 2],
+                latent_image=["talk", 3], denoise=1.0),
+        "decode": n("VAEDecode", samples=["ks", 0], vae=["vae", 0]),
+    }
+    if previous:
+        g |= {"avant": n("LoadVideo", file=previous), "avant_img": n("GetVideoComponents", video=["avant", 0])}
+        g["talk"]["inputs"]["previous_frames"] = ["avant_img", 0]
+    return _save_video(g, ["decode", 0], 25)
+
+
 def _video_out(g, samples, fps):
     g["decode"] = n("VAEDecode", samples=samples, vae=["vae", 0])
-    g["video"] = n("CreateVideo", images=["decode", 0], fps=float(fps))
+    return _save_video(g, ["decode", 0], fps)
+
+
+def _save_video(g, images, fps):
+    g["video"] = n("CreateVideo", images=images, fps=float(fps))
     g["out"] = n("SaveVideo", video=["video", 0], filename_prefix="fdv/plan", **{"format": "auto", "format.codec": "auto"})
     return g, "out"
 

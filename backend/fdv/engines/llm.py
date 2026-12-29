@@ -64,15 +64,20 @@ def release():
         pass
 
 
-def ask_json(system: str, user: str, schema: dict, *, temperature=.7, check=None) -> dict:
-    """Réponse JSON conforme au schéma. Deux nouvelles tentatives si le modèle produit un JSON coupé."""
+def ask_json(system: str, user: str, schema: dict, *, temperature=.7, check=None, images=()) -> dict:
+    """Réponse JSON conforme au schéma. images : vues JPEG en base64, pour un modèle qui voit. Deux nouvelles tentatives si le modèle produit un JSON coupé."""
     from .. import gpu
     ok, why = available()
     if not ok:
         raise UserError(why)
     gpu.use("llm")
     s = _s()
-    msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    ask = {"role": "user", "content": user}
+    if images and s["llm_provider"] == "ollama":
+        ask["images"] = list(images)
+    elif images:
+        ask["content"] = [{"type": "text", "text": user}] + [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b}} for b in images]
+    msgs = [{"role": "system", "content": system}, ask]
     err = None
     for attempt in range(3):
         text = ""
