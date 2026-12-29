@@ -522,3 +522,29 @@ def test_resultat_ecrit_apres_le_signal_de_fin(monkeypatch, tmp_path):
     monkeypatch.setattr(comfy.httpx, "stream", lambda *a, **k: R())
     comfy.run({"out": {"class_type": "SaveImage", "inputs": {}}}, "out", tmp_path / "a.png")
     assert (tmp_path / "a.png").read_bytes() == b"image" and len(reads) == 4
+
+
+def test_lieu_et_nombre_de_sujets_controles():
+    base = {"defects": [], "matches": True, "realism": 8, "fix": "", "region": "savane africaine", "region_ok": True, "region_fix": "", "asked": 0, "count": 4}
+    r = json.loads(json.dumps(base))
+    controle._place(r)
+    assert not r["defects"]
+    r = {**json.loads(json.dumps(base)), "region_ok": False, "region_fix": "oak trees, damp green meadow."}
+    controle._place(r)
+    assert controle.score(r, strict=True) < controle.PASS and r["fix"] == "oak trees, damp green meadow" and "savane africaine" in controle.words(r)
+    r = {**json.loads(json.dumps(base)), "asked": 3}
+    controle._place(r)
+    assert "4 au lieu de 3" in controle.words(r) and controle.score(r, strict=True) >= controle.PASS
+    mains = {**base, "defects": [{"kind": "mains", "severity": 2}]}
+    assert controle.score(mains, strict=True) < controle.PASS <= controle.score(mains)
+
+
+def test_mains_toujours_ratees_eloignees_du_regard(usine, monkeypatch):
+    pid = prepare("equilibre")
+    n = len(plans(pid))
+    main = {"score": 5, "defects": [{"kind": "mains", "where": "", "detail": "doigts fusionnés", "severity": 2}], "fix": "five fingers", "tech": [], "seen": "", "realism": 8, "matches": True}
+    vu = []
+    monkeypatch.setattr(controle, "review_image", lambda *a, **k: vu.append(1) or main)
+    monkeypatch.setitem(pipeline.EFFORT, "equilibre", (2, 2, 0))
+    lancer("generate", pid)
+    assert len(usine.images) == 4 * n and "hands small in the frame" in usine.images[-1][0] and "hands small" not in usine.images[0][0]

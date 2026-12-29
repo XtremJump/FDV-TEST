@@ -14,7 +14,7 @@ from ..jobs import UserError
 from . import llm
 
 KINDS = {"mains": "Mains ou doigts incorrects", "visage": "Visage déformé", "anatomie": "Anatomie impossible", "double": "Sujet ou partie du corps en double", "objet": "Objet déformé",
-         "flottant": "Élément qui flotte", "lumiere": "Lumière ou ombres incohérentes", "epoque": "Anachronisme", "science": "Erreur scientifique", "sujet": "Ne montre pas ce qui est demandé",
+         "flottant": "Élément qui flotte", "lumiere": "Lumière ou ombres incohérentes", "epoque": "Anachronisme", "science": "Erreur scientifique", "sujet": "Ne montre pas ce qui est demandé", "lieu": "Paysage ou architecture d'une autre région",
          "texte": "Texte ou logo parasite", "artificiel": "Rendu artificiel", "materiel": "Matériel de tournage visible", "continuite": "Personnage ou décor différent"}
 # Sans objet pour un dessin ou une peinture
 PHOTO_ONLY = {"artificiel", "lumiere"}
@@ -124,11 +124,28 @@ _GUIDE = """Work in this order.
 Every "where" and "detail" is written in French."""
 
 
-def score(r, tech=(), photo=True) -> float:
-    """Note sur 10. Un défaut majeur suffit à refuser l'image, quelle que soit son allure générale."""
+_PLACE = """
+7. "region": looking only at the vegetation, soil, light and buildings of picture 1, which real region and climate of the world does it look like? One short phrase, in French.
+ "region_ok": could it really be the requested place and period? False if the plants, soil or building materials belong elsewhere. True if no place is requested or if the background cannot be judged.
+ "region_fix": if false, the vegetation, soil and building materials that must be seen instead, in English, 15 words maximum. Otherwise empty.
+8. "asked": number of people or animals that the request states explicitly, 0 if it gives no exact number. "count": number really visible in picture 1."""
+
+
+def _place(r):
+    """Le lieu et le nombre de sujets sont demandés à part : interrogé seulement sur les « défauts », le modèle laisse passer une savane en Gaule."""
+    if r.get("region_ok") is False:
+        r["defects"].append({"kind": "lieu", "where": "", "detail": f"on dirait : {r['region'][:80]}", "severity": 2})
+        r["fix"] = ". ".join(x for x in (r["region_fix"].strip().rstrip("."), r["fix"].strip()) if x)
+    if 0 < r.get("asked", 0) <= 8 and r["count"] != r["asked"] and not any(d["kind"] == "sujet" for d in r["defects"]):
+        r["defects"].append({"kind": "sujet", "where": "", "detail": f"{r['count']} au lieu de {r['asked']}", "severity": 2})
+
+
+def score(r, tech=(), photo=True, strict=False) -> float:
+    """Note sur 10. Un défaut majeur suffit à refuser l'image, quelle que soit son allure générale.
+    strict : pour une image fixe, vite refaite, une main, un visage ou un lieu faux suffit aussi. Un plan animé coûte six minutes : il garde le barème courant."""
     bad = [d for d in r["defects"] if photo or d["kind"] not in PHOTO_ONLY]
     # L'aspect artificiel est déjà compté par le réalisme : seul un cas flagrant pèse en plus.
-    s = 10 - sum({1: .4, 2: 2 if d["kind"] in BODY else 1.2, 3: 4}[d["severity"]] for d in bad if d["kind"] != "artificiel" or d["severity"] == 3) - 4 * (not r["matches"]) - 3 * len(tech)
+    s = 10 - sum({1: .4, 2: 3.1 if strict and d["kind"] in ("mains", "visage", "lieu") else 2 if d["kind"] in BODY else 1.2, 3: 4}[d["severity"]] for d in bad if d["kind"] != "artificiel" or d["severity"] == 3) - 4 * (not r["matches"]) - 3 * len(tech)
     if photo:
         s -= max(0, 7 - r["realism"]) * .6
     return round(max(0, min(10, s)), 1)
@@ -136,6 +153,7 @@ def score(r, tech=(), photo=True) -> float:
 
 def review_image(src, wanted, *, avoid=(), refs=(), photo=True, check=None) -> dict:
     """Examine une image. wanted : ce qu'elle doit montrer. refs : portraits ou décor de référence. Renvoie {score, defects, fix, tech}."""
+    from .script import I, S
     tech = measure_image(src)
     with tempfile.TemporaryDirectory() as t:
         views = [_shot(src, t, "all")]
@@ -147,9 +165,10 @@ def review_image(src, wanted, *, avoid=(), refs=(), photo=True, check=None) -> d
         ref = [_shot(r, t, f"r{k}", side=640) for k, r in enumerate(list(refs)[:2])]
         ask = (f"Picture 1 is the whole picture. Pictures 2 and 3 are enlarged halves of the SAME picture, to inspect details: they are not extra subjects.\n"
                + (f"The last {len(ref)} picture(s) are references: the same character or place must be recognisable in picture 1. Report a clear difference as continuite.\n" if ref else "")
-               + f"\nRequested picture:\n{wanted}\n" + (f"\nTypical mistakes for this topic: {'; '.join(avoid)}\n" if avoid else "") + "\n" + _GUIDE)
-        r = _ask(ask, views + ref, check)
-    return {"score": score(r, tech, photo), "defects": r["defects"], "fix": r["fix"].strip()[:200], "tech": tech, "seen": r["seen"], "realism": r["realism"], "matches": r["matches"]}
+               + f"\nRequested picture:\n{wanted}\n" + (f"\nTypical mistakes for this topic: {'; '.join(avoid)}\n" if avoid else "") + "\n" + _GUIDE + _PLACE)
+        r = _ask(ask, views + ref, check, {"region": S, "region_ok": {"type": "boolean"}, "region_fix": S, "asked": I, "count": I})
+        _place(r)
+    return {"score": score(r, tech, photo, strict=True), "defects": r["defects"], "fix": r["fix"].strip()[:200], "tech": tech, "seen": r["seen"], "realism": r["realism"], "matches": r["matches"]}
 
 
 def prefer(files, wanted, *, photo=True, check=None) -> int | None:

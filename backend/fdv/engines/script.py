@@ -194,7 +194,7 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
 « look » : identité visuelle commune en anglais (palette, lumière, texture), sans sujet précis ni matériel de tournage, 20 mots maximum.
 « music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
 « characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, visage, cheveux, tenue). Liste vide sinon.
-« places » : les décors qui reviennent dans plusieurs plans, avec une description fixe en anglais : relief, végétation ou architecture, matières, couleurs, objets repères ; « light » : heure et météo ; « inside » : vrai pour un intérieur.
+« places » : les décors qui reviennent dans plusieurs plans, avec une description fixe en anglais. Commence par la région réelle et son climat, avec ses plantes et son sol (« temperate oak forest of northern Gaul, damp green meadows »), puis : relief, végétation ou architecture, matières, couleurs, objets repères ; « light » : heure et météo ; « inside » : vrai pour un intérieur.
 « facts » : les faits essentiels, chacun avec l'identifiant de sa source (vide si aucune).""",
                         _obj(title=S, synopsis=S, look=S, music=S, characters=_arr(_obj(name=S, look=S, voice=_enum(["homme", "femme", "homme âgé", "femme âgée", "jeune homme", "jeune femme"])), hi=5),
                              places=_arr(_obj(name=S, look=S, light=S, inside={"type": "boolean"}), hi=6),

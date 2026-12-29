@@ -274,6 +274,9 @@ def _judge_images(ctx, pid, sid) -> float | None:
         x["assets"]["image"] = {**im, "file": best["file"], "score": best["score"], "issues": best["issues"], "checked": True}
         if best["score"] < controle.PASS:
             x["fix"] = best.get("fix", "")
+            if len(known) > 1 and all(controle.KINDS["mains"] in t["issues"] for t in known):
+                # Aucune main réussie : on les éloigne du regard, comme le ferait un cadreur, au lieu de retirer la même image.
+                x["fix"] = "Face and work are the focus, hands small in the frame and partly hidden behind the object. " + x["fix"]
     patch_scene(pid, sid, f)
     return best["score"]
 
