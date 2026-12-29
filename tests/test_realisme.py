@@ -461,3 +461,9 @@ def test_un_seul_visage_quand_un_des_deux_parle():
     s = script.new_scene(visual="Two brothers by a stove", characters=["a", "b"], dialogue=[{"who": "b", "text": "Non.", "emotion": "colere"}])
     r = script._one_speaker([s], [{"id": "a", "name": "Thomas"}, {"id": "b", "name": "Léon"}])[0]
     assert r["shot"] == "epaule" and r["visual"].startswith("Léon faces the camera") and "Thomas listens, seen only from behind" in r["visual"]
+
+
+def test_contrechamp_decrit_celui_qui_repond():
+    s = script.new_scene(visual="Thomas leans in close", characters=["a", "b"], dialogue=[{"who": w, "text": "Non.", "emotion": "colere"} for w in "ab"])
+    r = script._one_speaker([s], [{"id": "a", "name": "Thomas"}, {"id": "b", "name": "Léon"}])
+    assert r[0]["visual"] == "Thomas leans in close" and r[1]["visual"].startswith("Léon speaks, alone") and "Thomas" not in r[1]["visual"]

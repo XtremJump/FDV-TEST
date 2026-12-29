@@ -108,7 +108,7 @@ def compose_prompt(doc, sc) -> str:
     bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, place and "Location: " + _no_gear(place["look"], False).strip().rstrip("."),
             _no_gear(sc["light"]) or place and _no_gear(place.get("light", "")), _no_gear(doc["script"].get("look", "")), cinema.DEPTH.get(sc["shot"], "") if kind in REAL_STYLES else "",
             style, REAL if kind in REAL_STYLES else "", sc.get("fix", "").strip().rstrip(".")]
-    return ". ".join(b for b in bits if b) + ". No text, no watermark, no logo."
+    return ". ".join(b.strip().rstrip(".") for b in bits if b) + ". No text, no watermark, no logo."
 
 
 def motion_prompt(sc) -> str:
@@ -248,7 +248,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
                 sc = new_scene(chapter=ch["title"], title=s["title"], narration=s["narration"].strip(), emotion="neutre" if factual else s["emotion"], visual=s["visual"],
                                motion_prompt=s["motion"], shot=s["shot"], camera=s["camera"], light=s["light"], sources=srcs, ambience=s["ambience"], sounds=s["sounds"],
                                place=spots.get(s["place"].strip().lower(), ""), dialogue=[{"who": names[x["who"].lower()], "text": x["text"].strip(), "emotion": x["emotion"]}
-                                                                                         for x in s.get("dialogue", []) if x["who"].lower() in names and x["text"].strip()],
+                                                                                         for x in s.get("dialogue", []) if x["who"].lower() in names and re.search(r"[^\W\d_]", x["text"])],
                                transition=s["transition"], characters=[names[c.lower()] for c in s["characters"] if c.lower() in names],
                                nature={"fait": "source" if srcs else "a_verifier", "reconstitution": "reconstitution", "fiction": "a_verifier" if factual else "fiction"}[s["nature"]],
                                seed=len(scenes) + 1)
@@ -309,7 +309,7 @@ def _hush(scenes):
 
 def _one_speaker(scenes, chars=()):
     """Champ, contrechamp : un plan par personnage qui parle. Les lèvres se synchronisent alors sans confusion, et le montage est celui d'un vrai dialogue."""
-    out = []
+    out, name = [], {c["id"]: c["name"] for c in chars}
     for s in scenes:
         runs = []
         for l in s["dialogue"]:
@@ -320,7 +320,7 @@ def _one_speaker(scenes, chars=()):
         if len(runs) < 2:
             if runs and len(s["characters"]) == 2 and runs[0][0]["who"] in s["characters"]:
                 # Deux visages de face : les deux bouches bougeraient. Celui qui écoute est montré de dos, en amorce.
-                name, who = {c["id"]: c["name"] for c in chars}, runs[0][0]["who"]
+                who = runs[0][0]["who"]
                 other = next(c for c in s["characters"] if c != who)
                 s["shot"] = "epaule"
                 s["visual"] = f"{name.get(who, 'The speaker')} faces the camera and speaks. {name.get(other, 'The listener')} listens, seen only from behind, out of focus in the foreground. {s['visual']}"
@@ -330,7 +330,7 @@ def _one_speaker(scenes, chars=()):
             who = run[0]["who"]
             out.append({**s, "id": new_id(), "assets": {}, "narration": s["narration"] if not k else "", "dialogue": run, "characters": [who], "shot": "gros_plan" if k % 2 else "plan_moyen", "camera": "fixe",
                         "sounds": s["sounds"] if not k else [], "transition": s["transition"] if k == len(runs) - 1 else "coupe",
-                        "motion_prompt": "the person speaks naturally", "visual": s["visual"] if not k else "One single person speaking, seen from the front, same scene: " + s["visual"]})
+                        "motion_prompt": "the person speaks naturally", "visual": s["visual"] if not k else f"{name.get(who, 'One single person')} speaks, alone in the frame, face clearly visible, looking just past the camera at someone unseen, in the same room at the same moment"})
     for k, s in enumerate(out):
         s["seed"] = k + 1
     return out
