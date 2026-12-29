@@ -5,7 +5,7 @@ import pytest
 from fdv import audio, config, db, pipeline
 from fdv.engines import render, subtitles
 from fdv.engines.script import from_text, unsupported_numbers
-from fdv.engines.voice.textfr import error_rate, normalize, sentences
+from fdv.engines.voice.textfr import error_rate, normalize, sentences, slips
 from test_voix import lancer, projet
 
 
@@ -122,3 +122,11 @@ def test_pas_de_materiel_de_tournage_dans_les_images():
         assert "Triceratops" in p and "golden dust" in p and "soft haze" in p and "low sun" in p
     p = script.compose_prompt(doc, script.new_scene(visual="A photographer holds an old camera in a Paris street"))
     assert "old camera" in p
+
+
+def test_fautes_de_genre_entendues():
+    assert slips("Un astéroïde géant percute la Terre", "Une astéroïde géante percute la Terre.") == [("un", "une"), ("geant", "geante")]
+    assert slips("La lionne attend le vent", "La lionne attend la vent")
+    for ecrit, entendu in [("Il a fait paver les rues", "Il a fait pavé les rues"), ("Seuls les oiseaux survivent", "Seul les oiseaux survit"), ("cet animal", "cette animal")]:
+        assert not slips(ecrit, entendu)
+    assert error_rate("Regarder les niches aux mammifères", "Regardez les niches au mammifère") == 0

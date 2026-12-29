@@ -96,16 +96,49 @@ def _words(t: str) -> list[str]:
     return re.findall(r"[a-z]+", t)
 
 
-def error_rate(expected: str, heard: str) -> float:
-    """Taux d'erreur sur les mots, sans tenir compte des accents ni de l'écriture des nombres."""
-    a, b = _words(expected), _words(heard)
-    if not a:
-        return 0.0
-    row = list(range(len(b) + 1))
+# Petits mots dont la confusion s'entend : genre ou nombre faux. Ceux qui se prononcent pareil ont la même valeur.
+_SMALL = {w: w for w in "un une le la les du des ce mon ma mes ton ta tes son sa".split()} | {"cet": "cet", "cette": "cet", "ces": "ces", "ses": "ces", "au": "o", "aux": "o"}
+
+
+def _sound(w: str) -> str:
+    """Réduit une forme à ce qui s'entend : pluriels et terminaisons muettes disparaissent."""
+    if w in _SMALL:
+        return _SMALL[w]
+    if len(w) > 3:
+        w = re.sub(r"(?:er|ez|ee)$", "e", re.sub(r"(?<=[a-z]{3})ent$", "e", re.sub(r"[sx]$", "", w)))
+        w = re.sub(r"(?<=[lru])e$", "", w)          # seul / seule, noir / noire
+    return w
+
+
+def _align(expected: str, heard: str):
+    """Distance entre mots, avec les couples (attendu, entendu) qui diffèrent."""
+    a, b = [_sound(w) for w in _words(expected)], [_sound(w) for w in _words(heard)]
+    rows = [list(range(len(b) + 1))]
     for i, x in enumerate(a, 1):
-        prev, row[0] = row[0], i
+        r = [i]
         for j, y in enumerate(b, 1):
-            # Les accords inaudibles (percute / percutent, kilomètre / kilomètres) ne sont pas des erreurs de voix.
-            same = x == y or (len(x) > 3 and x.rstrip("sxent") == y.rstrip("sxent"))
-            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (not same))
-    return row[-1] / len(a)
+            r.append(min(rows[-1][j] + 1, r[j - 1] + 1, rows[-1][j - 1] + (x != y)))
+        rows.append(r)
+    i, j, diff = len(a), len(b), []
+    while i and j:
+        if rows[i][j] == rows[i - 1][j - 1] + (a[i - 1] != b[j - 1]):
+            i, j = i - 1, j - 1
+            if a[i] != b[j]:
+                diff.append((a[i], b[j]))
+        elif rows[i][j] == rows[i - 1][j] + 1:
+            i -= 1
+        else:
+            j -= 1
+    return rows[-1][-1], len(a), diff[::-1]
+
+
+def error_rate(expected: str, heard: str) -> float:
+    """Taux d'erreur sur les mots, sans tenir compte des accents, des accords inaudibles ni de l'écriture des nombres."""
+    n, total, _ = _align(expected, heard)
+    return n / total if total else 0.0
+
+
+def slips(expected: str, heard: str) -> list[tuple[str, str]]:
+    """Fautes de genre ou de nombre entendues : « une astéroïde » pour « un astéroïde », « géante » pour « géant »."""
+    return [(x, y) for x, y in _align(expected, heard)[2]
+            if x in _SMALL and y in _SMALL or x + "e" == y and x[-1] in "tdng" or y + "e" == x and y[-1] in "tdng"]

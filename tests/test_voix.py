@@ -158,3 +158,16 @@ def test_changer_de_narrateur_demande_une_mise_a_jour(moteurs):
     assert all(s["stale_voice"] for s in project(pid)["doc"]["scenes"])
     lancer("voices", pid)
     assert not any(s["stale_voice"] for s in project(pid)["doc"]["scenes"])
+
+
+def test_faute_de_genre_refaite_puis_ton_neutre(moteurs, maison, monkeypatch):
+    from fdv.engines.voice import ear
+    entendu = iter(["Une astéroïde géante arrive.", "Une astéroïde géante arrive.", "Un astéroïde géant arrive."])
+    n = Narrator()
+    monkeypatch.setattr(ear, "transcribe", lambda _: next(entendu))
+    n.reference("homme-documentaire")
+    n.check_ear = True
+    r = n.line(maison / "v", "Un astéroïde géant arrive.", "homme-documentaire", emotion="grave")
+    assert r["takes"] == 3 and not r["doubt"] and r["wer"] == 0
+    styles = [d["style"] for d in moteurs.demandes()[-3:]]
+    assert styles[0] and styles[1] and not styles[2]     # deux essais avec l'émotion, puis la diction la plus sûre

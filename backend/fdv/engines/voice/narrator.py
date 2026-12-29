@@ -10,10 +10,10 @@ from ... import audio, config, gpu
 from ...jobs import UserError
 from . import ear, engines, voices
 from .engines import VoiceError
-from .textfr import error_rate, normalize, pause_after, sentences
+from .textfr import error_rate, normalize, pause_after, sentences, slips
 
 BREATH = 0.12
-MAX_TAKES = 3
+MAX_TAKES = 5
 
 
 class Narrator:
@@ -96,7 +96,7 @@ class Narrator:
                     continue
             how = ", ".join(x for x in (voices.EMOTIONS.get(emotion, ("", ""))[1], style.strip()) if x)
             key = [spoken, vid, v.get("version") if e.clones else 0, how if e.clones else "", take,
-                   round(speed, 3), round(pitch, 2), "clone" if e.clones else "legere"]
+                   round(speed, 3), round(pitch, 2), "clone" if e.clones else "legere", 2]
             sig = hashlib.sha1(json.dumps(key, ensure_ascii=False).encode()).hexdigest()[:16]
             wav, meta = folder / f"{sig}.wav", folder / f"{sig}.json"
             if wav.exists() and meta.exists():
@@ -118,9 +118,11 @@ class Narrator:
             for k in range(tries):
                 self._check()
                 raw = Path(tmp) / f"{k}.wav"
+                # Une consigne d'émotion rend la diction moins sûre : après deux essais ratés, la fidélité passe avant l'émotion.
+                tone = how if k < 2 else ""
                 try:
                     r = self._speak(e, spoken, raw, ref=voices.ref_path(v["id"]) if e.clones else None, ref_text=v.get("ref_text"),
-                                    style=how, seed=42 + take * 101 + k * 13, light=v.get("light"),
+                                    style=tone, seed=42 + take * 101 + k * 13, light=v.get("light"),
                                     speed=speed if not e.clones else 1.0)
                 except VoiceError as err:
                     if err.fatal:
@@ -129,13 +131,16 @@ class Narrator:
                     continue
                 heard = ear.transcribe(raw) if self.check_ear else ""
                 wer = error_rate(spoken, heard) if self.check_ear else None
-                if best is None or (wer or 0) < best[1]:
-                    best = (raw, wer or 0, heard, r, wer)
-                if not self.check_ear or wer <= max(.12, 1.01 / max(1, len(spoken.split()))) and wer < .5:
+                wrong = slips(spoken, heard) if self.check_ear else []
+                rank = (wer or 0) + .5 * len(wrong)
+                if best is None or rank < best[1]:
+                    best = (raw, rank, heard, r, wer, wrong)
+                limit = max(.12, 1.01 / max(1, len(spoken.split())))   # un mot mal entendu par Whisper reste toléré
+                if not self.check_ear or best[1] < .01 or k >= 2 and best[1] <= limit and best[1] < .5:
                     break
             if best is None:
                 raise VoiceError(str(last or f"{e.name} n'a rien produit."), fatal=True)
-            raw, _, heard, r, wer = best
+            raw, _, heard, r, wer, wrong = best
             f = []
             if pitch:
                 k = 2 ** (pitch / 12)
@@ -145,7 +150,7 @@ class Narrator:
             x = audio.level(audio.trim(audio.decode(raw, filters=",".join(f) or None)))
             audio.save(wav, x)
         return {"engine": e.id, "seconds": len(x) / audio.SR, "wer": wer, "heard": heard, "takes": k + 1,
-                "doubt": wer is not None and wer > .2, "rtf": r.get("rtf")}
+                "doubt": wer is not None and (wer > .2 or bool(wrong)), "rtf": r.get("rtf")}
 
     def scene(self, folder: Path, narration, vid, *, emotion="neutre", speed=1.0, pitch=0.0, options=None, light=False) -> dict:
         """Narration d'un plan. options = réglages propres à une phrase : {texte: {take, emotion, style}}."""

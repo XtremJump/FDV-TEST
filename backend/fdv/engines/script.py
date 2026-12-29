@@ -134,6 +134,8 @@ def _system(brief):
     label, factual, tone = TYPES.get(brief["type"], TYPES["documentaire-histoire"])
     return (f"Tu es scénariste et réalisateur professionnel. Tu prépares une vidéo : {label} ({tone}). "
             "La narration est en français impeccable, naturelle à l'oral, avec des phrases courtes et variées, sans clichés ni répétitions. "
+            "Écris comme un grand narrateur parle : sujet, verbe, complément, mots courants, images fortes. Vérifie chaque genre et chaque accord. "
+            "Évite les tournures de manuel, les participes présents en fin de phrase, les adverbes en -ment et le jargon ; un mot savant est expliqué ou remplacé. "
             "Les descriptions visuelles sont en anglais, concrètes : sujet, action, décor, époque, matières, lumière. "
             "Chaque description se suffit à elle-même : ne dis jamais « the same » ni « previous ». "
             "Décris seulement ce qui existe dans la scène, jamais le tournage : ni caméra, ni objectif, ni équipe, ni pellicule. "
@@ -202,18 +204,36 @@ Total de narration : environ {words} mots, soit {max(4, words // count)} mots pa
                     res = again
             for s in res:
                 srcs = [x.strip("[] ") for x in s["sources"] if x.strip("[] ") in ids]
-                sc = new_scene(chapter=ch["title"], title=s["title"], narration=s["narration"].strip(), emotion=s["emotion"], visual=s["visual"],
+                sc = new_scene(chapter=ch["title"], title=s["title"], narration=s["narration"].strip(), emotion="neutre" if factual else s["emotion"], visual=s["visual"],
                                motion_prompt=s["motion"], shot=s["shot"], camera=s["camera"], light=s["light"], sources=srcs, ambience=s["ambience"], sfx=s["sfx"],
                                transition=s["transition"], characters=[names[c.lower()] for c in s["characters"] if c.lower() in names],
                                nature={"fait": "source" if srcs else "a_verifier", "reconstitution": "reconstitution", "fiction": "a_verifier" if factual else "fiction"}[s["nature"]],
                                seed=len(scenes) + 1)
                 scenes.append(sc)
                 told += " " + sc["narration"]
+    _polish(brief, scenes, ctx)
     if factual:
         _review(system, brief, scenes, src, ctx)
         for sc in scenes:
             sc["checks"] = unsupported_numbers(sc["narration"], sources)
     return script, scenes
+
+
+def _polish(brief, scenes, ctx):
+    """Relecture de la langue seule, à voix haute : genres, accords, tournures. Un plan dont les nombres changent garde son texte."""
+    for i in range(0, len(scenes), 12):
+        part = scenes[i:i + 12]
+        ctx.progress(.8, "Relecture du français")
+        r = llm.ask_json("Tu es correcteur et directeur de narration. Ta langue maternelle est le français. Tu relis des textes destinés à être lus à voix haute.",
+                         "Voici la narration d'une vidéo, plan par plan :\n" + "\n".join(f"{k}. {s['narration']}" for k, s in enumerate(part)) + f"""
+
+Rends les {len(part)} textes dans le même ordre. Corrige les genres, les accords et la syntaxe. Reformule ce qui sonne traduit, scolaire ou difficile à dire.
+Le récit doit s'enchaîner d'un plan à l'autre. Garde le sens, les faits, les nombres et à peu près la longueur. Un texte déjà bon reste identique ; un texte vide reste vide.""",
+                         _obj(texts=_arr(S, len(part), len(part))), temperature=.3, check=ctx.check)
+        for s, new in zip(part, r["texts"]):
+            old, new = s["narration"], new.strip()
+            if old and new and re.findall(r"\d+", old) == re.findall(r"\d+", new) and .6 < len(new) / len(old) < 1.6:
+                s["narration"] = new
 
 
 def _review(system, brief, scenes, src, ctx):
