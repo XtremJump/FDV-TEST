@@ -13,9 +13,10 @@
 - Scénario : Gemma 4 12B (serveur compatible OpenAI, sur processeur) écrit un documentaire de 30 secondes à partir de cinq articles de Wikipédia.
 - Installateur, démarrage, mise à jour et installation du moteur VoxCPM2 sur Windows (machines de GitHub, sans carte NVIDIA).
 
+- VoxCPM2 sur une RTX 3060 12 Go, Windows 11, pilote 621.01 (29 décembre 2026) : 2,7 % de mots mal compris sur cinq textes, 2,48 secondes de calcul par seconde de voix (essais de la voix de référence compris), 6 080 Mo de mémoire graphique, ressemblance de 0,749 au minimum et 0,849 en moyenne.
+
 ## Pas encore vérifié
 
-- VoxCPM2 sur la RTX 3060 : vitesse et mémoire. L'interface affiche « Non validé » tant que la mesure n'a pas été faite sur l'ordinateur.
 - Qwen3-TTS avec ses vrais poids.
 - Gemma 4 par Ollama sous Windows, et les scénarios de plusieurs minutes.
 - Images, vidéos et bruitages générés avec les vrais modèles, et musique sur la RTX 3060.
