@@ -22,6 +22,17 @@ def _call(c, lang, **p):
     return r.json()
 
 
+_WORK = r"bande dessinee|bd |film|roman|jeu video|serie televisee|serie d'animation|dessin anime|album|manga|comics?|personnages? (?:de fiction|fictifs?|imaginaires?|principa)|novel|video game|television series|comic|fictional"
+
+
+def is_fiction(text, asked="") -> bool:
+    """L'article décrit-il une œuvre ou un être imaginaire ? « Astérix » n'est pas une source sur les Gaulois. Sauf si la demande porte sur l'œuvre."""
+    from .demande import plain
+    if re.search(rf"\b(?:{_WORK})", plain(asked)):
+        return False
+    return bool(re.search(rf"\b(?:est|sont|was|is|are) (?:un|une|le|la|les|l'|des|a|an|the)\b[^.]{{0,70}}?\b(?:{_WORK})", plain(text[:400])))
+
+
 def search(queries, *, per_query=2, total=5, budget=1700, check=None) -> list[dict]:
     """Renvoie [{id, title, url, text}]. Liste vide si Internet est absent : l'appelant le signale."""
     out, seen = [], set()
@@ -39,7 +50,7 @@ def search(queries, *, per_query=2, total=5, budget=1700, check=None) -> list[di
                     seen.add(h["title"])
                     pg = _call(c, lang, action="query", prop="extracts|info", explaintext=1, inprop="url", redirects=1, titles=h["title"])["query"]["pages"][0]
                     pars = [p.strip() for p in pg.get("extract", "").split("\n") if len(p.strip()) > 80 and not p.startswith("=")]
-                    if not pars:
+                    if not pars or is_fiction(pars[0], " ".join(queries)):
                         continue
                     words = {w for w in re.findall(r"\w{4,}", " ".join(queries).lower())}
                     best = sorted(range(1, len(pars)), key=lambda i: -_score(pars[i], words))

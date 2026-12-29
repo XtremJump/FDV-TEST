@@ -83,7 +83,7 @@ def select(brief, got, ctx, most=6) -> list[dict]:
         return got
     r = llm.ask_json("Tu tries des sources. Tu gardes seulement celles qui parlent vraiment du sujet demandé.",
                      f"Sujet : « {brief['prompt']} »\n\n" + "\n".join(f"{k}. {s['title']} ({s['site']}{', ' + s['date'] if s['date'] else ''}) : {s['text'][:260]}" for k, s in enumerate(got))
-                     + f"\n\nDonne les numéros des sources utiles, de la plus utile à la moins utile, {most} au plus. Écarte les homonymes et les sujets voisins.", _obj(keep=_arr(I, hi=most)), temperature=0, check=ctx.check)
+                     + f"\n\nDonne les numéros des sources utiles, de la plus utile à la moins utile, {most} au plus. Écarte les homonymes, les sujets voisins, et les pages sur une œuvre de fiction (film, roman, bande dessinée) sauf si le sujet est cette œuvre.", _obj(keep=_arr(I, hi=most)), temperature=0, check=ctx.check)
     ids = list(dict.fromkeys(k for k in r["keep"] if 0 <= k < len(got)))
     ids = [k for k, s in enumerate(got) if s["kind"] == "lien" and k not in ids] + ids     # un lien donné par l'utilisateur est toujours gardé
     return [got[k] for k in ids[:most]]
@@ -107,6 +107,33 @@ def quoted(quote, source) -> bool:
         return True
     grams = [" ".join(q[i:i + 4]) for i in range(len(q) - 3)]
     return len(grams) > 3 and sum(f" {g} " in s for g in grams) / len(grams) >= .8
+
+
+_AGES = {w: k + 1 for k, w in enumerate("premier deuxieme troisieme quatrieme cinquieme sixieme septieme huitieme neuvieme dixieme onzieme douzieme treizieme quatorzieme quinzieme seizieme dix-septieme "
+                                        "dix-huitieme dix-neuvieme vingtieme vingt-et-unieme".split())}
+
+
+def period_errors(text) -> list[str]:
+    """Une année et un siècle cités ensemble doivent s'accorder : 52 av. J.-C. est au milieu du Ier siècle av. J.-C., pas à la fin."""
+    from .voice.textfr import roman
+    t = plain(text)
+    t = re.sub(r"\bav(?:\.|ant)\s*(?:j\.?\s*-?\s*c\.?|jesus[- ]christ|notre ere)", "AVJC", t)
+    ages = []
+    for m in re.finditer(r"(?:\b(debut|milieu|fin) (?:du|de ce) )?\b([ivx]+)(?:e|er|eme)? siecle(?: (AVJC))?|(?:\b(debut|milieu|fin) (?:du|de ce) )?\b(" + "|".join(sorted(_AGES, key=len, reverse=True)) + r") siecle(?: (AVJC))?", t):
+        n = roman(m[2].upper()) if m[2] else _AGES[m[5]]
+        ages.append((n, m[1] or m[4], bool(m[3] or m[6]), m[0]))
+    years = [(int(y), bool(b)) for y, b in re.findall(r"\b(?:en|an|annee|vers|des) (\d{1,4})(?!\d)(?! ?(?:000|ans|hommes|jours|metres|km))(?: (AVJC))?", t)]
+    if len(ages) != 1 or len(years) != 1:
+        return []          # plusieurs époques dans le même texte : on ne peut pas savoir laquelle est visée
+    (n, part, before, _), (y, y_before) = ages[0], years[0]
+    if not y or before != y_before:
+        return []
+    if (y - 1) // 100 + 1 != n:
+        return [f"L'année {y} n'est pas dans ce siècle : date à corriger."]
+    at = ((y - 1) % 100) / 100
+    at = 1 - at if before else at
+    lo, hi = {"debut": (0, .35), "milieu": (.3, .7), "fin": (.65, 1.01)}.get(part, (0, 1.01))
+    return [] if lo <= at <= hi else [f"L'année {y} n'est pas {'à la fin' if part == 'fin' else 'au ' + part.replace('debut', 'début')} de ce siècle."]
 
 
 def claims(sentence) -> bool:
@@ -169,7 +196,9 @@ def verify(rows, sources, ctx) -> list[dict]:
             continue
         proof = [{"source": p["source"].strip("[] "), "quote": p["quote"].strip(" «»\"")} for p in v["preuves"]]
         proof = [p for p in proof if p["source"] in by and quoted(p["quote"], by[p["source"]]["text"])]
-        if v["statut"] == "prouve" and proof and not unsupported_numbers(rows[k], [by[p["source"]] for p in proof]):
+        if bad := period_errors(rows[k]):
+            o["why"] = bad[0]
+        elif v["statut"] == "prouve" and proof and not unsupported_numbers(rows[k], [by[p["source"]] for p in proof]):
             o["proofs"] = proof
     todo = [k for k, o in enumerate(out) if o["proofs"]]
     if todo:
@@ -212,7 +241,7 @@ def prove(scenes, sources, ctx, rounds=3) -> tuple[list, list[str]]:
         s["cleared"] = [t for t in sentences(s["narration"]) if t in done]
         s["sources"] = list(dict.fromkeys(p["source"] for p in s["proofs"]))
         s["nature"] = "source" if s["proofs"] else "reconstitution"
-        s["checks"] = [f"Rapporté par une seule rédaction : « {t} »" for t in sentences(s["narration"]) if done.get(t) and _alone(done[t], sources)]
+        s["checks"] = period_errors(s["narration"]) + [f"Rapporté par une seule rédaction : « {t} »" for t in sentences(s["narration"]) if done.get(t) and _alone(done[t], sources)]
         kept.append(s)
     after = sum(len(s["narration"].split()) for s in kept)
     if not any(s["proofs"] for s in kept):

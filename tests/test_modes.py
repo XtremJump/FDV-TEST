@@ -154,3 +154,26 @@ def test_flux_piege_refuse():
     assert enquete.feed(b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><rss><channel><item><title>&a;</title><link>https://a</link></item></channel></rss>') == []
     f = enquete.feed(b"<rss><channel><item><title>T</title><link>https://a</link><description>&lt;p&gt;Bonjour&lt;/p&gt;</description><pubDate>Mon, 28 Dec 2026 10:00:00 +0100</pubDate></item></channel></rss>")
     assert f == [{"title": "T", "text": "Bonjour", "url": "https://a", "date": "2026-12-28"}]
+
+
+def test_annee_et_siecle_accordes():
+    assert verite.period_errors("À la fin du Ier siècle av. J.-C., en 52 av. J.-C., Alésia tombe.")
+    assert not verite.period_errors("Au milieu du Ier siècle av. J.-C., en 52 av. J.-C., Alésia tombe.")
+    assert verite.period_errors("Au XIXe siècle, en 1912, le Titanic coule.") and not verite.period_errors("Au début du XXe siècle, en 1912, le Titanic coule.")
+    assert not verite.period_errors("Au début du vingtième siècle, en 1912, il coule.") and verite.period_errors("À la fin du vingtième siècle, en 1912, il coule.")
+    assert not verite.period_errors("En 1912, il coule. En 1985, on retrouve l'épave, à la fin du XXe siècle.")
+
+
+def test_oeuvre_de_fiction_ecartee():
+    from fdv.engines import research
+    asterix = "Astérix, aussi connu sous le nom d'Astérix le Gaulois, est une série de bande dessinée française créée en 1959."
+    assert research.is_fiction(asterix, "Village gaulois") and not research.is_fiction(asterix, "La bande dessinée Astérix")
+    assert not research.is_fiction("Le Titanic est un paquebot transatlantique britannique qui fait naufrage en 1912. Un film en est tiré.", "Titanic")
+    assert not research.is_fiction("Les Gaulois sont les peuples protohistoriques de la Gaule.", "Village gaulois")
+
+
+def test_decor_mal_traduit_corrige(monkeypatch):
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"errors": [{"index": 1, "look": "scattered ceramic kraters and amphorae"}, {"index": 9, "look": "x" * 30}]})
+    chars, places = [{"name": "A", "look": "a man in a wool cloak"}], [{"name": "Oppidum", "look": "scattered ceramic craters"}, {"name": "Gardé", "look": "z", "kept": True}]
+    script._review_sets("s", {"prompt": "p"}, chars, places, "", Ctx)
+    assert places[0]["look"] == "scattered ceramic kraters and amphorae" and chars[0]["look"] == "a man in a wool cloak" and places[1]["look"] == "z"

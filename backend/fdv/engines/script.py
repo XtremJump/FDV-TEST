@@ -270,7 +270,8 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     if factual:
         _review(system, brief, scenes, src, ctx)
         for sc in scenes:
-            sc["checks"] = unsupported_numbers(sc["narration"], sources)
+            sc["checks"] = unsupported_numbers(sc["narration"], sources) + verite.period_errors(sc["narration"])
+        _review_sets(system, brief, chars, places, src, ctx)
     if true:
         scenes, notes = verite.prove(scenes, sources, ctx)
         verite.prove_title(script, sources, brief, ctx)
@@ -446,6 +447,25 @@ Pour chacune : le numéro du plan, le problème en une phrase, la narration corr
                 s["sounds_old"] = e["visual"].strip() not in ("", s["visual"].strip())
                 s["narration"], s["visual"] = e["narration"].strip(), e["visual"].strip() or s["visual"]
                 s["corrected"] = e["problem"]
+
+
+def _review_sets(system, brief, chars, places, src, ctx):
+    """Décors et personnages sont recopiés dans chaque image : une erreur de traduction ou d'époque s'y répète partout."""
+    rows = [x for x in chars + places if not x.get("kept") and x["look"].strip()]
+    if not rows:
+        return
+    r = llm.ask_json(system, f"""Sujet : « {brief['prompt'][:400]} ».
+{'Sources :' + chr(10) + src if src else ''}
+
+Descriptions en anglais, recopiées dans chaque image de la vidéo :
+{chr(10).join(f"{k}. {x['name']} : {x['look']}" for k, x in enumerate(rows))}
+
+Cherche les vraies erreurs : mot français mal traduit (« cratère », le vase grec, n'est pas un trou), objet, vêtement, plante ou bâtiment d'une autre époque ou d'un autre lieu, chose impossible.
+Pour chacune : le numéro et la description entière corrigée, en anglais. Liste vide si tout est juste.""",
+                     _obj(errors=_arr(_obj(index=I, look=S), hi=len(rows))), temperature=.2, check=ctx.check)
+    for e in r["errors"]:
+        if 0 <= e["index"] < len(rows) and len(e["look"].strip()) > 15:
+            rows[e["index"]]["look"] = e["look"].strip()
 
 
 def sounds_for(scenes, brief, check=None) -> list[dict]:
