@@ -276,7 +276,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
                                      _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
                 if _spoken(again) > got:
                     res = again
-            for s in res:
+            for n, s in enumerate(res):
                 srcs = [x.strip("[] ") for x in s["sources"] if x.strip("[] ") in ids]
                 sc = new_scene(chapter=ch["title"], title=s["title"], narration=s["narration"].strip(), emotion="neutre" if factual else s["emotion"], visual=s["visual"],
                                motion_prompt=s["motion"], shot=s["shot"], camera=s["camera"], light=s["light"], sources=srcs, ambience=s["ambience"], sounds=s["sounds"],
@@ -285,6 +285,8 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
                                transition=s["transition"], characters=[names[c.lower()] for c in s["characters"] if c.lower() in names],
                                nature={"fait": "source" if srcs else "a_verifier", "reconstitution": "reconstitution", "fiction": "a_verifier" if factual else "fiction"}[s["nature"]],
                                seed=len(scenes) + 1)
+                if mine:
+                    sc["planned"] = [f["text"] for f in mine[n]]      # secours si la phrase du scénariste ne tient pas
                 scenes.append(sc)
                 told += " " + sc["narration"]
     for sc in scenes:
@@ -527,6 +529,17 @@ Pour chacun des {len(part)} plans, dans le même ordre :
     return out
 
 
+def _rounded(x, text, known) -> bool:
+    """« Près de 1 500 » est juste quand la source dit 1 496, « plus de 1 400 » aussi."""
+    num = lambda n: float(n.replace(",", "."))
+    m = re.search(rf"\b(pr[èe]s de|environ|autour de|quelque|presque|à peu près|plus de|moins de)\s+{re.escape(x)}(?![\d,])", text, re.I)
+    if not m or num(x) < 20:
+        return False
+    word = m[1].lower()
+    lo, hi = {"plus de": (1, 1.1), "moins de": (.9, 1)}.get(word, (.96, 1.04))
+    return any(lo * num(x) <= num(k) <= hi * num(x) for k in known)
+
+
 def unsupported_numbers(text, sources) -> list[str]:
     """Nombres de la narration absents des sources : contrôle simple, sans IA, donc sans complaisance."""
     clean = lambda t: re.sub(r"(?<=\d)[\s\u00a0\u202f.](?=\d{3})", "", t)
@@ -534,7 +547,7 @@ def unsupported_numbers(text, sources) -> list[str]:
     spoken = normalize(" ".join(s["text"] for s in sources)).lower() if sources else ""
     out = []
     for x in re.findall(r"\d+(?:,\d+)?", clean(text)):
-        if x not in known and normalize(x) not in spoken:
+        if x not in known and normalize(x) not in spoken and not _rounded(x, clean(text), known):
             out.append(f"« {x} » n'apparaît dans aucune source.")
     return out
 
