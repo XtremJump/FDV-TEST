@@ -475,16 +475,16 @@ def _gender(kind, look) -> str:
 def _quotes(scenes, chars):
     """Paroles citées dans la narration (« Elle murmure : « Qui es-tu ? » ») : le personnage visible les dit lui-même, avec sa voix et ses lèvres."""
     ids = {c["id"] for c in chars}
-    for s in scenes:
+    for k, s in enumerate(scenes):
         said = re.search(r":\s*«\s*([^»]+?)\s*»\s*$", s["narration"])
-        if said and not s["dialogue"] and len(s["characters"]) == 1 and s["characters"][0] in ids:
-            s["dialogue"] = [{"who": s["characters"][0], "text": said[1], "emotion": s["emotion"]}]
-            before = sentences(s["narration"][:said.start()])
-            s["narration"] = ""
-            if len(before) > 1:      # ce qui précède la réplique reste au narrateur, dans le plan d'avant s'il y en a un
-                k = scenes.index(s)
-                if k and not scenes[k - 1]["dialogue"]:
-                    scenes[k - 1]["narration"] = " ".join([scenes[k - 1]["narration"], *before[:-1]]).strip()
+        if not said or s["dialogue"] or len(s["characters"]) != 1 or s["characters"][0] not in ids:
+            continue
+        before = " ".join(sentences(s["narration"][:said.start()])[:-1])      # ce qui précède la réplique passe au plan d'avant ; sans plan d'avant, rien ne change
+        if before and (not k or scenes[k - 1]["dialogue"]):
+            continue
+        if before:
+            scenes[k - 1]["narration"] = f"{scenes[k - 1]['narration']} {before}".strip()
+        s["dialogue"], s["narration"] = [{"who": s["characters"][0], "text": said[1], "emotion": s["emotion"]}], ""
 
 
 def cast(kinds, narrator) -> list[str]:
