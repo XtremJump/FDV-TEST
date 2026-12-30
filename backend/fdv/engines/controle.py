@@ -195,7 +195,7 @@ def review_image(src, wanted, *, avoid=(), refs=(), climates=(), photo=True, che
         views += [_shot(src, t, f"z{k}", vf=f"crop=iw:ih*0.55:0:ih*{y}" if tall else f"crop=iw*0.55:ih:iw*{y}:0") for k, y in enumerate((0, .45))]
         ref = [_shot(r, t, f"r{k}", side=640) for k, r in enumerate(list(refs)[:2])]
         ask = (f"Picture 1 is the whole picture. Pictures 2 and 3 are enlarged halves of the SAME picture, to inspect details: they are not extra subjects.\n"
-               + (f"The last {len(ref)} picture(s) are references: the same character or place must be recognisable in picture 1. Report a clear difference as continuite.\n" if ref else "")
+               + (f"The last {len(ref)} picture(s) are references: the same character or place must be recognisable in picture 1. Expression, angle, pose, light, framing and dirt normally change from one shot to the next. Report continuite only for another face shape, hair colour, beard, age or clothing.\n" if ref else "")
                + f"\nRequested picture:\n{wanted}\n" + (f"\nTypical mistakes for this topic: {'; '.join(avoid)}\n" if avoid else "") + "\n" + _GUIDE + '\n7. "asked": number of PEOPLE OR ANIMALS that the request states explicitly for the main group, 0 if it gives no exact number. Objects never count: one bowl = 0.')
         r = _ask(ask, views + ref, check, {"asked": I})
         if not photo:

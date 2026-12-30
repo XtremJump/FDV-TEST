@@ -121,7 +121,7 @@ def analyse(brief, src, ctx) -> dict:
 Type : {TYPES.get(brief['type'], ('',))[0]}. Durée : {brief['duration']} secondes.
 {'Sources :' + chr(10) + src if src else ''}
 
-Remplis la fiche en français, en quelques mots par champ. Ce que la demande ne dit pas, choisis-le de façon cohérente avec l'époque, le lieu et les connaissances scientifiques.
+Remplis la fiche en français, en quelques mots par champ. Ce que la demande ne dit pas, choisis-le de façon cohérente avec l'époque, le lieu et les connaissances scientifiques. Si aucun pays n'est dit ni évident, l'histoire se passe en France, avec des maisons, des objets et des prénoms de là-bas.
 « exigences » : chaque chose expressément demandée qui doit se voir ou s'entendre, une par ligne, sans rien ajouter.
 « erreurs_a_eviter » : 4 à 8 erreurs visuelles précises et probables pour CE sujet (anachronisme, espèce d'une autre époque, mauvaise échelle, phénomène impossible), en anglais, sous forme de groupes nominaux courts.
 « climats » : le ou les climats où se passent les extérieurs, le principal d'abord (le nord de la Gaule est « tempere »). Un seul si le lieu est unique. Liste vide si tout est en intérieur.

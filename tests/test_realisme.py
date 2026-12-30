@@ -635,3 +635,29 @@ def test_prise_ratee_demandee_a_la_main_signalee(usine):
     assert lancer("clip", pid, scene=sid)["status"] == "done"
     assert plans(pid)[1]["assets"]["clip"]["score"] == 2
     assert any("Plan 2" in str(w) and "défaut visible" in str(w) for w in db.get_project(pid)["doc"]["warnings"])
+
+
+def test_silences_de_jeu_quand_les_voix_sont_courtes():
+    def doc(tail=0.0):
+        voix = lambda s: {"voice": {"seconds": s, "lines": []}}
+        r = [{"who": "a", "text": "Non.", "emotion": "colere"}]
+        return {"brief": {**pipeline.BRIEF, "duration": 20, "format": "16:9"},
+                "scenes": [script.new_scene(narration="La nuit tombe.", assets=voix(2.5), tail=tail)] + [script.new_scene(dialogue=r, assets=voix(2.5)) for _ in range(4)]}
+    total = lambda d: sum(x["duration"] for x in render.layout(d))
+    d = doc()
+    avant = total(d)
+    pipeline.breathe(d)
+    assert avant < 16 and total(d) > avant + 4 and total(d) <= 20.2 and all(s["tail"] <= 1.6 for s in d["scenes"])
+    d = doc(.3)
+    pipeline.breathe(d)
+    assert [s["tail"] for s in d["scenes"]] == [.3, 0, 0, 0, 0]                 # réglé à la main : rien n'est touché
+
+
+def test_personne_n_est_dessine_deux_fois():
+    """Cas réel : « Two brothers face each other » gardé à côté du contrechamp donnait 3 à 4 personnes au lieu de 2."""
+    chars, d = [{"id": "a", "name": "Thomas"}, {"id": "b", "name": "Gabriel"}], [{"who": "b", "text": "Non.", "emotion": "colere"}]
+    v = "Two brothers, Thomas and Gabriel, face each other across a table. An oil lamp burns."
+    r = script._one_speaker([script.new_scene(visual=v, characters=["a", "b"], dialogue=d)], chars)[0]["visual"]
+    assert "Two brothers" not in r and r.count("Thomas") == 1 and "Exactly two people" in r and "oil lamp" in r
+    r = script._one_speaker([script.new_scene(visual="Gabriel leans in, his face inches from Thomas's.", characters=["b"], dialogue=d)], chars)[0]["visual"]
+    assert r.startswith("Gabriel speaks") and "Thomas" not in r

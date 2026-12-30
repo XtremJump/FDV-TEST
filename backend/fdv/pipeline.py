@@ -141,6 +141,20 @@ def do_voices(ctx, pid, only=None):
     ctx.progress(1, "Voix terminées")
 
 
+def breathe(doc):
+    """Voix plus courtes que la durée demandée : le temps manquant devient des silences de jeu, un regard après une réplique, un souffle après une phrase. Jamais plus qu'un film n'en mettrait."""
+    b, sc = doc["brief"], doc["scenes"]
+    if b["mode"] != "ia" or not sc or any(s["tail"] or s["assets"].get("image") for s in sc):
+        return
+    miss = b["duration"] - sum(x["duration"] for x in render.layout(doc))
+    if miss < b["duration"] * .06:
+        return
+    room = [1.6 if s["dialogue"] else 1.5 if not s["narration"].strip() else .6 for s in sc]
+    k = min(1, miss / sum(room))
+    for s, r in zip(sc, room):
+        s["tail"] = round(r * k, 2)
+
+
 # --- images ---
 def references(doc, s) -> list[str]:
     """Portraits des personnages du plan, puis décor : ce que le générateur doit reconnaître."""
@@ -666,6 +680,7 @@ def job_generate(ctx, stop_after_script=False, export=True):
             return
     ctx.span(.1, .25)
     do_voices(ctx, pid)
+    db.edit_project(pid, breathe)
     d = doc_of(pid)
     n = len(d["scenes"])
     used = {c for s in d["scenes"] for c in s["characters"]}

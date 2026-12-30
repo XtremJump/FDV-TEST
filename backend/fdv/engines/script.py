@@ -9,6 +9,7 @@ from .voice.textfr import normalize, sentences
 from .voice.voices import EMOTIONS
 
 WORDS_PER_SECOND = 2.35
+TALK_WORDS = 2.9
 SHOT_SECONDS = 6.5
 MOMENTS = {"continu": ("Tout le plan", None), "debut": ("Au début", 0.0), "milieu": ("Au milieu", .45), "fin": ("À la fin", .8)}
 
@@ -212,7 +213,7 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
 « title » : un vrai titre de film, 2 à 6 mots, évocateur, sans le type de vidéo (« documentaire », « immersif »…) et sans recopier la demande.
 « look » : identité visuelle commune en anglais (palette, lumière, texture), sans sujet précis ni matériel de tournage, 20 mots maximum.
 « music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
-« characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, visage, cheveux, tenue). Liste vide sinon.
+« characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, origine, teint, forme du visage, yeux, couleur et coupe des cheveux, barbe, carrure, tenue). Rien n'est laissé au hasard : le générateur choisirait autre chose à chaque plan. Les membres d'une même famille partagent l'origine, le teint, les yeux et la couleur des cheveux, et se distinguent par l'âge, la coupe, la barbe et la tenue. Liste vide sinon.
 « places » : les décors qui reviennent dans plusieurs plans, avec une description fixe en anglais. Commence par la région réelle et son climat, avec ses plantes et son sol (« temperate oak forest of northern Gaul, damp green meadows »), puis : relief, végétation ou architecture, matières, couleurs, objets repères ; « light » : heure et météo ; « inside » : vrai pour un intérieur. Un décor est un seul endroit : l'intérieur d'une hutte et le village autour sont deux décors.
 « facts » : les faits essentiels, chacun avec l'identifiant de sa source (vide si aucune).""",
                         _obj(title=S, synopsis=S, look=S, music=S, characters=_arr(_obj(name=S, look=S, voice=_enum(["homme", "femme", "homme âgé", "femme âgée", "jeune homme", "jeune femme"])), hi=5),
@@ -248,7 +249,7 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
                 if not mine:
                     continue
                 count, sec = len(mine), total * len(mine) / len(acts)
-            words = int(sec * WORDS_PER_SECOND * .92)
+            words = int(sec * (TALK_WORDS if talk else WORDS_PER_SECOND) * .92)       # une réplique se dit plus vite qu'une narration
             ask = f"""Titre : {script['title']}. Plan : {' / '.join(c['title'] for c in plan['chapters'])}.
 Personnages : {'; '.join(c['name'] + ' (' + c['look'] + ')' for c in chars) or 'aucun'}.
 Décors : {'; '.join(p['name'] + ' (' + p['look'] + ', ' + p['light'] + ')' for p in places) or 'aucun'}.
@@ -386,6 +387,14 @@ def _hush(scenes):
             s["narration"] = ""
 
 
+def _alone(visual, who, others) -> str:
+    """Retire de l'image les phrases qui parlent d'un autre personnage ou du groupe : répétées à côté d'un nouveau cadrage, elles font dessiner chacun deux fois."""
+    group = r"\b(?:two|both|each other|one another|together|brothers|sisters|couple|pair|they|their)\b"
+    names = "|".join(re.escape(n) for n in others if n)
+    keep = [t for t in re.split(r"(?<=[.!?])\s+", visual.strip()) if t and not re.search(group, t, re.I) and not (names and re.search(rf"\b(?:{names})\b", t))]
+    return " ".join(keep) or f"{who} speaks, face clearly visible, looking at someone out of frame"
+
+
 def _one_speaker(scenes, chars=()):
     """Champ, contrechamp : un plan par personnage qui parle. Les lèvres se synchronisent alors sans confusion, et le montage est celui d'un vrai dialogue."""
     out, name = [], {c["id"]: c["name"] for c in chars}
@@ -402,14 +411,17 @@ def _one_speaker(scenes, chars=()):
                 who = runs[0][0]["who"]
                 other = next(c for c in s["characters"] if c != who)
                 s["shot"] = "epaule"
-                s["visual"] = f"{name.get(who, 'The speaker')} faces the camera and speaks. {name.get(other, 'The listener')} listens, seen only from behind, out of focus in the foreground. {s['visual']}"
+                s["visual"] = f"{name.get(who, 'The speaker')} faces the camera and speaks. {name.get(other, 'The listener')} listens, seen only from behind, out of focus in the foreground. Exactly two people. " + _alone(s["visual"], name.get(who, "The speaker"), [name.get(other)])
+            elif runs and s["characters"] == [runs[0][0]["who"]]:
+                who = runs[0][0]["who"]
+                s["visual"] = _alone(s["visual"], name.get(who, "The speaker"), [n for c, n in name.items() if c != who])
             out.append(s)
             continue
         for k, run in enumerate(runs):
             who = run[0]["who"]
             out.append({**s, "id": new_id(), "assets": {}, "narration": s["narration"] if not k else "", "dialogue": run, "characters": [who], "shot": "gros_plan" if k % 2 else "plan_moyen", "camera": "fixe",
                         "sounds": s["sounds"] if not k else [], "transition": s["transition"] if k == len(runs) - 1 else "coupe",
-                        "motion_prompt": "the person speaks naturally", "visual": s["visual"] if not k else f"{name.get(who, 'One single person')} speaks, alone in the frame, face clearly visible, looking just past the camera at someone unseen, in the same room at the same moment"})
+                        "motion_prompt": "the person speaks naturally", "visual": _alone(s["visual"], name.get(who, "The speaker"), [n for c, n in name.items() if c != who]) if not k else f"{name.get(who, 'One single person')} speaks, alone in the frame, face clearly visible, looking just past the camera at someone unseen, in the same room at the same moment"})
     for k, s in enumerate(out):
         s["seed"] = k + 1
     return out

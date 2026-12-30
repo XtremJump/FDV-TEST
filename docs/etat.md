@@ -26,15 +26,20 @@
 - Deuxième version du même documentaire : 23,6 s, 5 plans animés sur 5, narration retranscrite sans faute depuis la vidéo finale.
 - Les 15 voix fournies, créées par VoxCPM2 sur ce PC : au plus 8 % d'écart à la relecture, hauteur conforme au genre annoncé.
 
+- Moteur de réalisme 0.2.0 sur ce même PC (30 décembre 2026), trois vidéos de 30 secondes en qualité Cinéma, « un village gaulois à l'aube, la veille de l'arrivée des légions romaines » :
+  - Environ 59 min par vidéo : image 17 s (11,8 Go de mémoire graphique), plan animé de 5 s 6 min (11,1 Go), RelayVSR et RIFE 21 à 26 s par plan (7,5 Go), bruitage 6 à 7 s, musique 16 s, contrôle 10 s par image et 12 s par prise.
+  - Première vidéo : 3 plans animés sur 6. Deuxième : 6 sur 6, avec des soldats modernes dans un plan. Contrôle corrigé, plan refait : 6 sur 6, 29,6 s.
+  - Contrôle des prises, sur trois passages : 15 bonnes sur 15 gardées, 9 mauvaises sur 9 refusées. Images : 2 bonnes refusées à tort sur 21, aucune mauvaise gardée.
+  - Restent visibles : une palissade qui ressemble à une clôture de jardin, un feu à l'entrée d'une hutte, un décor peu varié.
+
 ## Pas encore vérifié
 
-- Moteur de réalisme sur la RTX 3060 : durée et mémoire de RelayVSR, RIFE et du contrôle, vidéo complète.
 - InfiniteTalk, MOSS-Image et Wan 2.2 14B complet avec leurs vrais poids : ComfyUI accepte leurs recettes, sans plus.
 - Machine louée chez un hébergeur.
 
 - Qwen3-TTS avec ses vrais poids.
 - Scénarios de plusieurs minutes.
-- Bruitages générés avec le vrai modèle, FLUX.2 klein (personnages) et Wan 2.2 5B.
+- Wan 2.2 5B.
 - Vidéos de plusieurs minutes d'un bout à l'autre.
 
 ## Limites connues
@@ -43,7 +48,7 @@
 - Une RTX 3060 ne donne pas une vidéo impossible à distinguer d'un tournage sur tous les plans.
 - La relecture automatique repère les mots faux et les fautes de genre, pas l'accent ni le manque de naturel : il faut écouter.
 - Wan 2.2 14B calcule en 832 × 480 : les plans vidéo sont doublés par RelayVSR, puis agrandis à l'export. L'export 4K est aussi un agrandissement.
-- Mémoire vive pendant les plans vidéo, sur 32 Go : 0,1 à 0,9 Go libres au plus bas avant la 0.1.6, 5,2 Go depuis (« --cache-none »), avec le même temps de calcul de 6 min 10 s. Mesuré sur un seul plan ; plusieurs plans à la suite restent à vérifier.
+- Mémoire vive pendant les plans vidéo, sur 32 Go : 0,1 à 0,9 Go libres au plus bas avant la 0.1.6, 5,2 Go depuis (« --cache-none »), avec le même temps de calcul de 6 min 10 s. Stable sur dix plans à la suite.
 - Les voix légères n'ont ni émotion ni clonage.
 - La vérification des faits repose sur Wikipédia : une relecture humaine reste nécessaire.
 - La musique « nappe » et les ambiances sont calculées par le logiciel, sans IA.
