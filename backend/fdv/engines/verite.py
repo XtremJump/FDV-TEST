@@ -126,6 +126,10 @@ def sheet(found, sources) -> str:
     return "\n".join(f"[{k}] {n}\n" + "\n".join(f"  - {f['text']} (« {f['quote']} »)" for f in found if f["source"] == k) for k, n in names.items() if any(f["source"] == k for f in found))
 
 
+def numbered(found) -> str:
+    return "\n".join(f"{f['id']}. {f['text']} (« {f['quote']} »)" for f in found)
+
+
 # --- preuves ---
 def _flat(t):
     return re.sub(r"[^a-z0-9]+", " ", plain(t)).strip()
@@ -199,7 +203,7 @@ Pour chacune des {len(pairs)} phrases, dans l'ordre : « oui » si la citation �
     return r["avis"]
 
 
-def _ask(rows, src, ctx, story=""):
+def _ask(rows, src, ctx, story="", found=None):
     from .script import I, S, _arr, _enum, _obj
     return llm.ask_json("Tu es vérificateur de faits. Tu ne te sers que des sources fournies, jamais de tes connaissances.", f"""Sources :
 {src}
@@ -209,16 +213,17 @@ def _ask(rows, src, ctx, story=""):
 
 Pour chaque phrase :
 « statut » : « prouve » si les sources disent tout ce qu'elle affirme ; « sans_fait » si elle n'affirme rien de vérifiable (question, transition, pure image) ; « non_prouve » sinon.
-« preuves » : si « prouve », une ou deux citations recopiées mot pour mot depuis la source, dans la langue d'origine, avec l'identifiant de la source.
+{"« preuves » : si « prouve », les numéros des un à trois faits (« F4 ») qui, ensemble, disent tout ce qu'elle affirme." if found else "« preuves » : si « prouve », une ou deux citations recopiées mot pour mot depuis la source, dans la langue d'origine, avec l'identifiant de la source."}
 « correction » : si « non_prouve », la phrase réécrite en français pour ne garder que ce que les sources disent, naturelle à l'oral, de longueur proche, sans répéter un fait déjà dit dans une autre phrase ; vide si rien n'est récupérable.""",
-                        _obj(verdicts=_arr(_obj(index=I, statut=_enum(["prouve", "sans_fait", "non_prouve"]), preuves=_arr(_obj(source=S, quote=S), hi=2), correction=S), len(rows), len(rows))), temperature=.1, check=ctx.check)["verdicts"]
+                        _obj(verdicts=_arr(_obj(index=I, statut=_enum(["prouve", "sans_fait", "non_prouve"]), preuves=_arr(S, hi=3) if found else _arr(_obj(source=S, quote=S), hi=2), correction=S), len(rows), len(rows))), temperature=.1, check=ctx.check)["verdicts"]
 
 
 def verify(rows, sources, ctx, found=None, story="") -> list[dict]:
     """Un verdict par phrase : {ok, proofs, fix, why}."""
     from .script import unsupported_numbers
-    by, src, out = {s["id"]: s for s in sources}, sheet(found, sources) if found else text(sources), [{"ok": False, "proofs": [], "fix": "", "why": "Aucune preuve trouvée."} for _ in rows]
-    for v in _ask(rows, src, ctx, story):
+    by, src, out = {s["id"]: s for s in sources}, numbered(found) if found else text(sources), [{"ok": False, "proofs": [], "fix": "", "why": "Aucune preuve trouvée."} for _ in rows]
+    facts_by = {f["id"]: f for f in found or []}
+    for v in _ask(rows, src, ctx, story, found):
         k = v["index"]
         if not 0 <= k < len(rows):
             continue
@@ -227,7 +232,11 @@ def verify(rows, sources, ctx, found=None, story="") -> list[dict]:
         if v["statut"] == "sans_fait" and not claims(rows[k]):
             o.update(ok=True, why="")
             continue
-        proof = [{"source": p["source"].strip("[] "), "quote": p["quote"].strip(" «»\"")} for p in v["preuves"]]
+        if found:      # la citation du fait a déjà été contrôlée : rien à recopier, donc rien à perdre
+            ids = [m[0] for m in (re.search(r"F\d+", p) for p in v["preuves"]) if m]
+            proof = [{"source": f["source"], "quote": f["quote"]} for f in (facts_by[i] for i in dict.fromkeys(ids) if i in facts_by)]
+        else:
+            proof = [{"source": p["source"].strip("[] "), "quote": p["quote"].strip(" «»\"")} for p in v["preuves"]]
         proof = [p for p in proof if p["source"] in by and quoted(p["quote"], by[p["source"]]["text"])]
         if bad := period_errors(rows[k]):
             o["why"] = bad[0]
@@ -244,7 +253,7 @@ def verify(rows, sources, ctx, found=None, story="") -> list[dict]:
 def prove(scenes, sources, ctx, rounds=3, found=None) -> tuple[list, list[str]]:
     """Vérifie, corrige puis retire. Rend les plans dont chaque phrase est prouvée ou n'affirme rien, et les remarques."""
     done, cut = {}, []
-    for tour in range(rounds):
+    for tour in range(rounds + 1):       # la dernière relit les faits remis en secours
         rows = list(dict.fromkeys(t for s in scenes for t in sentences(s["narration"]) if t not in done))
         if not rows:
             break
@@ -256,6 +265,8 @@ def prove(scenes, sources, ctx, rounds=3, found=None) -> tuple[list, list[str]]:
                     done[t] = v["proofs"]
                 elif tour < rounds - 1 and v["fix"] and v["fix"] != t:
                     change[t] = v["fix"]
+                elif (own := next((s for s in scenes if s.get("planned") and t in sentences(s["narration"])), None)) and tour < rounds:
+                    change[t] = own["planned"].pop(0)          # le fait prévu pour ce plan, dit simplement
                 else:
                     change[t] = ""
                     cut.append(t)
@@ -396,6 +407,19 @@ Pour chacun des {len(part)} plans, dans l'ordre : l'image en anglais qui montre 
                 s["visual"], s["sounds_old"] = v.strip(), True
 
 
+def split(scenes):
+    """Deux phrases dans un plan long deviennent deux plans, chacun avec sa propre image et ses propres preuves."""
+    from .script import _short
+    before, out = {s["id"]: s["narration"] for s in scenes}, _short(scenes)
+    for s in out:
+        s.pop("planned", None)
+        if before.get(s["id"]) != s["narration"]:
+            mine = sentences(s["narration"])
+            s["proofs"] = [p for p in s["proofs"] if p["text"] in mine]
+            s["cleared"], s["sources"], s["moved"] = [t for t in s["cleared"] if t in mine], list(dict.fromkeys(p["source"] for p in s["proofs"])), True
+    return out
+
+
 def finish(system, script, scenes, sources, found, brief, ctx) -> tuple[list, list[str]]:
     """Dernière étape du mode vrai : prouver, compléter, redire avec ses mots, accorder les images."""
     from .script import WORDS_PER_SECOND
@@ -403,6 +427,7 @@ def finish(system, script, scenes, sources, found, brief, ctx) -> tuple[list, li
     scenes, notes = prove(scenes, sources, ctx, 3, found)
     scenes = extend(system, scenes, sources, found, want, ctx)
     own_words(scenes, sources, found, ctx)
+    scenes = split(scenes)
     match_images(system, scenes, ctx)
     prove_title(script, sources, brief, ctx)
     if sum(len(s["narration"].split()) for s in scenes) < want * .7:

@@ -43,9 +43,9 @@ def test_phrase_non_prouvee_corrigee_puis_retiree(monkeypatch):
             elif t.startswith("Le capitaine"):
                 out.append(verdict(k, "prouve", "Le capitaine Smith hurle de peur sur la passerelle"))       # citation inventée
             elif t.startswith("Deux mille"):
-                out.append(verdict(k, "non_prouve", fix="Près de 1 500 personnes périssent."))
+                out.append(verdict(k, "non_prouve", fix="Près de 1 800 personnes périssent."))
             elif t.startswith("Près de"):
-                out.append(verdict(k, "prouve", "Entre 1 490 et 1 520 personnes périssent"))      # 1 500 n'est pas dans la source
+                out.append(verdict(k, "prouve", "Entre 1 490 et 1 520 personnes périssent"))      # 1 800 n'est pas dans la source
             elif t.startswith("Et Napoléon"):
                 out.append(verdict(k, "sans_fait"))       # un nom propre affirme toujours quelque chose
             else:
@@ -264,3 +264,35 @@ def test_la_fin_est_toujours_dite():
     muet = [script.new_scene(narration="a b c"), script.new_scene()]
     fiction.close(b, muet)
     assert not muet[1]["narration"]
+
+
+def test_arrondi_annonce_accepte():
+    f = lambda t: not script.unsupported_numbers(t, SRC)
+    assert f("Près de 1 500 personnes périssent.") and f("Plus de 1 400 morts.")
+    assert not f("1 500 personnes périssent.") and not f("Près de 1 800 morts.") and not f("Plus de 1 600 morts.") and not f("Près de 15 iceberg.")
+
+
+FAITS = [{"id": "F1", "text": "Le navire heurte un iceberg.", "quote": "Le Titanic heurte un iceberg le 14 avril 1912 à 23 h 40", "source": "S1"}]
+
+
+def test_preuve_par_numero_de_fait_et_fait_de_secours(monkeypatch):
+    def ask(system, user, schema, **_):
+        if "avis" in schema["properties"]:
+            return {"avis": [{"ok": "oui", "manque": ""}] * schema["properties"]["avis"]["minItems"]}
+        assert "F1. Le navire" in user
+        rows = [x.split(". ", 1)[1] for x in user.split("Phrases à vérifier :\n")[1].split("\n\nPour chaque")[0].split("\n")]
+        return {"verdicts": [{"index": k, "statut": "prouve", "preuves": ["F1", "F9"], "correction": ""} if "heurte" in t or "frappe" in t else {"index": k, "statut": "non_prouve", "preuves": [], "correction": ""} for k, t in enumerate(rows)]}
+    monkeypatch.setattr(llm, "ask_json", ask)
+    a, b = script.new_scene(narration="L'iceberg frappe la coque."), script.new_scene(narration="Le géant chancelle.")
+    b["planned"] = ["Le navire heurte un iceberg."]
+    kept, cut = verite.prove([a, b], SRC, Ctx, 3, FAITS)
+    assert kept[0]["proofs"][0]["quote"] == FAITS[0]["quote"] and not cut
+    assert kept[1]["narration"] == "Le navire heurte un iceberg." and kept[1]["proofs"]
+
+
+def test_plan_long_separe_avec_ses_preuves():
+    un, deux = "Le navire heurte un iceberg dans la nuit glaciale du 14 avril.", "Les canots de sauvetage partent à moitié vides dans l'obscurité totale."
+    s = script.new_scene(narration=f"{un} {deux}")
+    s.update(proofs=[{"text": un, "source": "S1", "quote": "q"}, {"text": deux, "source": "S2", "quote": "r"}], cleared=[un, deux], planned=[])
+    a, b = verite.split([s])
+    assert [p["text"] for p in a["proofs"]] == [un] and b["sources"] == ["S2"] and a["moved"] and b["moved"] and "planned" not in b
