@@ -63,9 +63,18 @@ def at_sea(s, place=None):
         s["ambience"] = "sousmarin" if re.search(r"\b(underwater|seabed|sunken)\b", s.get("visual", ""), re.I) else "large"
 
 
+def lamp_is_no_fire(scenes):
+    """Une lampe à huile ne crépite pas comme un incendie. Si la tempête a été dite, c'est elle qu'on entend dans la même pièce."""
+    storm = any(re.search(r"\btempête|\borage|\bpluie|\baverse", x.get("narration", ""), re.I) for x in scenes)
+    for s in scenes:
+        if s.get("ambience") == "feu" and re.search(r"\b(lamp|lantern|candle|wick)s?\b", s.get("visual", ""), re.I) and not re.search(r"\b(fireplace|hearth|campfire|bonfire|blaze|burning (?!lamp|candle|lantern|wick)|stove|fire)\b", s["visual"], re.I):
+            s["ambience"] = "pluie" if storm else "aucune"
+
+
 def direct(scenes, places=()):
     """Corrige cadrages, mouvements et transitions sur place. Renvoie les corrections, en clair."""
     notes, spots = [], {p["id"]: p for p in places}
+    lamp_is_no_fire(scenes)
     for i, s in enumerate(scenes):
         prev, before = scenes[i - 1] if i else None, (s["shot"], s["camera"], s["transition"])
         inside = indoors(s, spots.get(s.get("place")))
@@ -75,8 +84,13 @@ def direct(scenes, places=()):
         if s.get("dialogue") and s["shot"] in WIDE and any(d.get("who") for d in s["dialogue"]):
             s["shot"] = "plan_moyen"                       # on voit les lèvres de celui qui parle
         if prev and s["shot"] == prev["shot"] and (i < 2 or scenes[i - 2]["shot"] == s["shot"] or s.get("place") and s.get("place") == prev.get("place")):
-            # Même cadre deux fois au même endroit : le raccord saute aux yeux. On change nettement de taille de plan.
-            s["shot"] = "plan_moyen" if s["shot"] in WIDE | CLOSE else "gros_plan" if s.get("characters") else "plan_large"
+            # Même cadre deux fois au même endroit : le raccord saute aux yeux. On change nettement de taille de plan, mais jamais celui où l'on doit voir parler.
+            if s.get("dialogue") and s["shot"] in CLOSE and not prev.get("dialogue"):
+                prev["shot"] = "plan_moyen"
+            elif s.get("dialogue") and s["shot"] in CLOSE and s.get("characters") == prev.get("characters"):
+                s["shot"] = "plan_moyen"
+            elif not (s.get("dialogue") and s["shot"] in CLOSE):
+                s["shot"] = "plan_moyen" if s["shot"] in WIDE | CLOSE else "gros_plan" if s.get("characters") else "plan_large"
         ok = MOVES.get(s["shot"], MOVES["plan_moyen"])
         if s.get("dialogue"):
             ok = [m for m in ("fixe", "zoom_avant", "epaule") if m in ok or m == "fixe"]
