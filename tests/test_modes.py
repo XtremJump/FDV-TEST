@@ -243,9 +243,10 @@ def test_chaque_evenement_est_confie_a_une_partie():
 
 def test_deroule_sans_fait_repete(monkeypatch):
     found = [{"id": f"F{k}", "text": f"fait {k}", "quote": "q", "source": "S1"} for k in range(1, 5)]
-    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"plans": [{"faits": ["F2", "F9"]}, {"faits": ["F2"]}, {"faits": ["F4.", "F1"]}]})
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"plans": [{"faits": ["F2", "F9"], "image": "La mer."}, {"faits": ["F2"], "image": "x"}, {"faits": ["F4.", "F1"], "image": ""}]})
     o = verite.outline("s", {"prompt": "p"}, found, 3, Ctx)
-    assert [[f["id"] for f in p] for p in o] == [["F2"], ["F4", "F1"]] and verite.beats(o).startswith("Plan 1 : fait 2 [S1]")
+    assert [[f["id"] for f in p["faits"]] for p in o] == [["F2"], ["F4", "F1"]] and verite.beats(o).startswith("Plan 1 : fait 2 [S1] À l'image : La mer.")
+    assert [f["id"] for f in verite.reserve(found, o, 3)] == ["F1", "F2", "F4"]
 
 
 def test_meme_phrase_dite_une_seule_fois():
@@ -344,3 +345,48 @@ def test_une_seule_redaction_un_seul_avertissement():
     for x in s:
         x["checks"] = ["Rapporté par une seule rédaction : « a »"]
     assert len(verite.lone(s)) == 1 and not any(x["checks"] for x in s)
+
+
+def test_page_entiere_lue_par_parties(monkeypatch):
+    from fdv.engines import research
+    page = research.whole("Le Titanic est un paquebot britannique qui coule en 1912.\n== Naufrage ==\n" + "Les canots partent à moitié vides dans la nuit glaciale. " * 90 + "\n== Au cinéma ==\n" + "Un film raconte cette histoire avec beaucoup d'effets. " * 90 + "\n== Notes ==\nUne très longue note de bas de page qui ne sert à rien du tout.")
+    assert "note de bas" not in page and [t for t, _ in verite.parts(page)][:2] == ["Début de la page", "Naufrage"]
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"lire": [1, 1, 99]})
+    t = verite.read({"prompt": "Titanic"}, {"title": "Titanic", "text": page}, 6000, Ctx)
+    assert "canots" in t and "paquebot" in t and "film" not in t
+    assert all(len(c) <= 9000 for c in verite.chunks("mot " * 10 + "\n" + "\n".join(["x" * 3000] * 9))) and "".join(verite.chunks("a\nb")) == "a\nb"
+    n = verite.near([{"id": "S1", "text": "\n".join(["Rien à voir ici."] * 2000 + ["Les canots partent vides."])}], ["Les canots partent."], 500)
+    assert n[0]["text"] == "Les canots partent vides."
+
+
+def test_moins_de_garde():
+    q = [{"quote": "il coule en moins de trois heures, à 2 h 20"}]
+    assert verite.bounded("Le navire sombre en seulement trois heures.", q) == "Le navire sombre en moins de trois heures."
+    assert not verite.bounded("Le navire sombre en moins de trois heures.", q) and not verite.bounded("Il coule à 2 h 20.", q)
+
+
+def test_sujet_et_annee_nommes_au_debut(monkeypatch):
+    f = [{"id": "F1", "text": "Le Titanic heurte un iceberg en 1912.", "quote": "Le Titanic heurte un iceberg le 14 avril 1912 à 23 h 40", "source": "S1"}]
+
+    def ask(system, user, schema, **_):
+        if "phrase" in schema["properties"]:
+            return {"phrase": "En 1912, le Titanic file dans la nuit."}
+        if "avis" in schema["properties"]:
+            return {"avis": [{"ok": "oui", "manque": ""}]}
+        return {"verdicts": [{"index": 0, "statut": "prouve", "preuves": ["F1"], "correction": ""}]}
+    monkeypatch.setattr(llm, "ask_json", ask)
+    s = [script.new_scene(narration="Un géant avance. Il fait froid."), script.new_scene(narration="La glace approche.")]
+    for x in s:
+        x.update(proofs=[], cleared=[])
+    verite.opening("s", s, SRC, f, {"_subject": "Titanic", "_year": "1912"}, Ctx)
+    assert s[0]["narration"] == "En 1912, le Titanic file dans la nuit. Il fait froid." and s[0]["moved"]
+
+
+def test_image_et_mouvement_refaits_apres_une_coupe(monkeypatch):
+    un, deux = "La tempête secoue la grande tour de pierre blanche.", "Sidonie ajuste lentement la mèche de la vieille lampe à huile."
+    s = script._short([script.new_scene(narration=f"{un} {deux}", visual="A woman trims a lamp wick in a tower", motion_prompt="hands move")])
+    assert len(s) == 2 and s[1]["twin"]
+    seen = []
+    monkeypatch.setattr(llm, "ask_json", lambda sy, u, *a, **k: seen.append(u) or {"plans": [{"image": "A stone lighthouse in a violent storm", "mouvement": "waves crash"}, {"image": "A woman trims a lamp wick in a tower", "mouvement": "hands move"}]})
+    verite.match_images("s", s, Ctx, "Tempête")
+    assert s[0]["visual"].startswith("A stone") and s[0]["motion_prompt"] == "waves crash" and "aucune, à créer" in seen[0] and not s[1].get("twin")

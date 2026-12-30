@@ -30,8 +30,8 @@ Invente l'histoire AVANT de l'écrire, à la taille de cette durée : un seul fi
 « personnages » : nom, rôle, ce qu'il veut, ce qu'il cache ou ignore (vide si rien).
 « chronologie » : {max(3, min(12, shots))} événements au plus, dans l'ordre où ils arrivent, chacun causé par un précédent. Aucun hasard ne sauve un personnage.
 « indices » : ce qui est posé tôt et sa résolution plus tard.
-« fin » : un seul fait précis, sous les yeux du spectateur, en une phrase simple. Il répond à la question du début et découle du dernier événement. Pas de morale, pas de « prouvant que », pas de deuxième révélation.
-« derniere_phrase » : la phrase exacte que dira le narrateur à la fin, 8 à 18 mots. Elle dit ce fait clairement, pour quelqu'un qui n'a rien lu d'autre, et donne envie de revoir le début.
+« fin » : un seul fait précis, sous les yeux du spectateur, en une phrase simple. Il répond à la question du début et découle du dernier événement. Pas de morale, pas de « prouvant que », pas de deuxième révélation. Ce qui était inconnu (une ombre, une voix, un objet) est identifié : on sait qui c'est, ou ce que c'est.
+« derniere_phrase » : la phrase exacte que dira le narrateur à la fin, 8 à 18 mots. Elle dit ce fait clairement, pour quelqu'un qui n'a rien lu d'autre, et donne envie de revoir le début. Elle nomme une personne ou une chose et ce qui lui est arrivé, comme « Le gardien qui lui répondait était mort depuis dix ans. » Jamais une formule sur la lumière, le monde, le temps ou le destin.
 Chaque événement se voit ou s'entend : un geste, une parole précise, un objet, un fait. Interdits : « elle comprend que », « une certitude », « son destin », les symboles et les états d'âme à la place d'une action.
 Écris les paroles et les questions importantes mot pour mot. La fin apporte une information nouvelle qui change le sens du début.
 Prénoms possibles, si l'époque et le pays le permettent : {', '.join(random.sample(NAMES, 8))}. N'utilise aucune personne réelle.""", _schema(), temperature=.9, check=ctx.check)
@@ -39,7 +39,7 @@ Prénoms possibles, si l'époque et le pays le permettent : {', '.join(random.sa
 
 {text(first)}
 
-Relis-le en scripte sévère : effet sans cause, personnage qui sait ce qu'il ne peut pas savoir, règle violée, horaire ou lieu impossible, indice sans résolution, fin qui ne répond pas à la promesse, fin qui demande une explication, dernière phrase qui ne dit pas la fin, trop d'événements pour la durée, événement abstrait que l'on ne peut ni filmer ni raconter en une phrase.
+Relis-le en scripte sévère : effet sans cause, personnage qui sait ce qu'il ne peut pas savoir, règle violée, horaire ou lieu impossible, indice sans résolution, fin qui ne répond pas à la promesse, fin qui demande une explication, dernière phrase qui ne dit pas la fin ou qui n'est qu'une formule, mystère jamais identifié, trop d'événements pour la durée, événement abstrait que l'on ne peut ni filmer ni raconter en une phrase.
 Rends le projet entier, corrigé. Ce qui tient déjà reste identique.""", _schema(), temperature=.3, check=ctx.check))
 
 
@@ -123,6 +123,7 @@ Réécris les {len(rows)} lignes, dans le même ordre, pour que toute l'histoire
 {f"Narration et dialogues : environ {words} mots en tout, une ou deux phrases par ligne." if words else "Longueur proche de l'actuelle, une ou deux phrases courtes par ligne."} Français pour les paroles, anglais pour IMAGE, sans étiquette. L'image montre l'action racontée.""", _obj(lignes=_arr(S, len(rows), len(rows))), temperature=.5, check=ctx.check)["lignes"]
         for (k, x, key, _), new in zip(rows, fix):
             if new.strip():
+                scenes[k]["moved"] = scenes[k].get("moved") or new.strip() != x[key]
                 scenes[k]["sounds_old"] = scenes[k].get("sounds_old") or key == "visual" and new.strip() != x[key]
                 x[key] = new.strip()
 
@@ -164,7 +165,7 @@ Pour chacune : le numéro de la ligne à corriger, le problème en une phrase, e
             if new and new != x[key] and len(new) < 2.5 * len(x[key]) + 60:
                 if key == "visual":
                     scenes[k]["sounds_old"] = True
-                x[key] = new
+                x[key], scenes[k]["moved"] = new, True
                 scenes[k]["corrected"] = f"Cohérence : {e['probleme']}"
         if not left:
             break
