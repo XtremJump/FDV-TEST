@@ -703,3 +703,39 @@ def test_frere_sans_prenom():
     script._seen(sc, c)
     r = script._one_speaker(sc, c)[0]
     assert sc[0]["characters"] == ["a", "b"] and r["shot"] == "epaule" and "his brother" not in r["visual"] and "by the sink" in r["visual"]
+
+
+def test_conversation_meme_pluie_sans_eclair_ni_slogan(monkeypatch):
+    pluie = {"what": "heavy rain on the window", "when": "continu"}
+    sc = [script.new_scene(place="p", light="lightning flashes through the window", ambience="pluie", sounds=[pluie], visual="Marc stands. A flash of lightning."),
+          script.new_scene(place="p", light="x", dialogue=[{"who": "a", "text": "Non.", "emotion": "colere"}], sounds=[{"what": "hand on wood", "when": "debut"}])]
+    script._same_hour(sc)
+    sp = {"title": "Le Sang et la Terre", "look": "", "places": [{"name": "La cuisine", "look": "stone kitchen", "light": "bright lightning"}]}
+    script._no_bolt({"prompt": "Deux frères se disputent"}, sp, sc)
+    assert sc[1]["ambience"] == "pluie" and pluie in sc[1]["sounds"] and "lightning" not in (sc[0]["visual"] + sc[0]["light"] + sp["places"][0]["light"]).lower()
+    rep = iter(["Le sol et le sang", "La Lampe de Marc"])
+    monkeypatch.setattr(script.llm, "ask_json", lambda *a, **k: {"title": next(rep)})
+    ctx = type("C", (), {"check": None})()
+    script._title("", sp, sc, ctx)
+    assert sp["title"] == "La Lampe de Marc"
+    script._title("", sp, sc, ctx)                 # un titre sain n'est pas retouché
+
+
+def test_exigence_ajoutee_sans_perdre_l_action(monkeypatch):
+    sc = [script.new_scene(visual="Pierre slams his fist on the oak table")]
+    monkeypatch.setattr(script.llm, "ask_json", lambda *a, **k: {"missing": [{"need": 0, "index": 0, "visual": "The scene takes place in 1920 in a farmhouse"}]})
+    script._cover("", {"exigences": ["en 1920"]}, sc, type("C", (), {"check": None, "progress": lambda *a: None})())
+    assert "slams his fist" in sc[0]["visual"] and "1920" in sc[0]["visual"]
+
+
+def test_homme_sans_tete_et_fermeture_eclair(monkeypatch):
+    """Vus sur le PC et notés 8,8 puis 10."""
+    base = {"trees": "", "ground": "", "walls": "", "climate": "invisible", "second": "invisible", "people": 2, "headless": 1, "fittings": "apron with a zipper"}
+    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: {"real": True} if "evidence" in str(a) else dict(base))
+    r = {"defects": [], "fix": "", "subjects": []}
+    controle._place(r, "", [], 0, period=" 1920, France")
+    assert {d["kind"] for d in r["defects"]} == {"visage", "epoque"}
+    r = {"defects": [], "fix": "", "subjects": []}
+    base.update(headless=0)
+    controle._place(r, "", [], 0, period=" 2020, France")
+    assert not r["defects"]

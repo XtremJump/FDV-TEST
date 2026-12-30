@@ -161,9 +161,9 @@ def breathe(doc):
     for s, r in zip(sc, room):
         s["tail"] = round(r * k, 2)
     for s, p in zip(sc, render.layout(doc)):
-        # Un morceau de plan parlé coûte 9 min sur une RTX 3060 : pas pour moins d'une seconde de silence.
+        # Un morceau de plan parlé coûte 9 min sur une RTX 3060 : pas pour une seconde de silence.
         over = p["duration"] - TALK_PART * (max(1, talk_parts(p["duration"])) - 1) + TALK_LOST
-        if s["dialogue"] and talk_parts(p["duration"]) > 1 and over < .9:
+        if s["dialogue"] and talk_parts(p["duration"]) > 1 and over < 1.2 and s["tail"] - over > .5:
             s["tail"] = round(s["tail"] - min(s["tail"], over + .02), 2)
 
 

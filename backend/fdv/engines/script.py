@@ -170,12 +170,15 @@ def _system(brief):
             + (f"Nous sommes le {verite.today()}. " + verite.RULES if brief.get("truth") == "vrai" else ""))
 
 
+def _wants_talk(brief) -> bool:
+    return bool(re.search(r"\bdialogu|\bconversation|\bse disput|\bse parlent|\bdiscutent|\br[ée]pliques?\b|\bpersonnages? (?:qui )?parl", brief["prompt"], re.I))
+
+
 def talks(brief) -> bool:
     """Des personnages parlent-ils à l'image ? Jamais dans un sujet factuel, sauf demande expresse."""
     if brief.get("truth") == "vrai":
         return False      # faire parler une personne réelle, ce serait inventer ses mots
-    asked = re.search(r"\bdialogu|\bconversation|\bse parlent|\bdiscutent|\br[ée]pliques?\b|\bpersonnages? (?:qui )?parl", brief["prompt"], re.I)
-    return bool(asked) or brief["type"] in ("film", "court-metrage")
+    return _wants_talk(brief) or brief["type"] in ("film", "court-metrage")
 
 
 def shot_seconds(brief) -> float:
@@ -279,6 +282,12 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
                                      _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
                 if _spoken(again) > got:
                     res = again
+            said = sum(bool(s.get("dialogue")) for s in res)
+            if talk and _wants_talk(brief) and said < count * 2 / 3:      # le narrateur racontait la dispute à la place des personnages
+                again = llm.ask_json(system, ask + f"\n\nTa version précédente n'avait que {said} plan(s) dialogué(s) sur {count}. Il en faut au moins {-(-count * 2 // 3)} : les personnages se répondent, et chaque réplique fait avancer la scène. Le narrateur ne raconte ni un cri ni un geste.",
+                                     _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
+                if sum(bool(s.get("dialogue")) for s in again) > said:
+                    res = again
             for n, s in enumerate(res):
                 srcs = [x.strip("[] ") for x in s["sources"] if x.strip("[] ") in ids]
                 sc = new_scene(chapter=ch["title"], title=s["title"], narration=s["narration"].strip(), emotion="neutre" if factual else s["emotion"], visual=s["visual"],
@@ -324,6 +333,9 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         _quotes(scenes, chars)
     _seen(scenes, chars)
     _same_hour(scenes)
+    _no_bolt(brief, script, scenes)
+    if not factual:
+        _title(system, script, scenes, ctx)
     scenes = _short(_one_speaker(scenes, chars))
     for sc in scenes:
         for k in ("moved", "twin", "planned"):
@@ -434,6 +446,35 @@ def _same_hour(scenes):
     for a, b in zip(scenes, scenes[1:]):
         if a.get("place") and a["place"] == b.get("place") and (a["dialogue"] or b["dialogue"]) and a["light"]:
             b["light"] = a["light"]
+            if a["ambience"] != "aucune":      # même pièce, même pluie derrière la fenêtre d'une réplique à l'autre
+                b["ambience"] = a["ambience"]
+            have = {x["what"].lower() for x in b["sounds"]}
+            b["sounds"] = (b["sounds"] + [dict(x) for x in a["sounds"] if x["when"] == "continu" and x["what"].lower() not in have])[:4]
+
+
+_BOLT = r"(?:(?:an?|the|sudden|bright|distant|occasional|brief|harsh|flickering|strong) )*(?:(?:flash(?:es)?|bolts?|streaks?|strikes?|glow) of lightning|lightning(?: (?:flash(?:es)?|bolts?|strikes?|strike|streaks?|glow))?)"
+
+
+def _no_bolt(brief, script, scenes):
+    """Un éclair peint dans une image reste allumé pendant tout le plan. L'orage se voit à la pluie et s'entend au tonnerre."""
+    if re.search(r"\béclairs?\b|\bfoudre\b", brief["prompt"], re.I):
+        return
+    for x, k in [(p, k) for p in script["places"] for k in ("look", "light")] + [(s, k) for s in scenes for k in ("visual", "light", "motion_prompt")] + [(script, "look")]:
+        x[k] = re.sub(_BOLT, "heavy rain", x.get(k) or "", flags=re.I)
+
+
+_SLOGANS = r"\bsang\b.*\b(?:terre|sol|race)\b|\b(?:terre|sol|race)\b.*\bsang\b|travail,? famille|travail rend libre|un peuple,? un|espace vital|solution finale|\breich\b|suprématie|grand remplacement"
+
+
+def _title(system, script, scenes, ctx):
+    """Un titre qui rappelle un slogan de haine est refusé, même si le modèle n'y voit qu'une belle formule."""
+    said = " ".join(s["narration"] + " ".join(l["text"] for l in s["dialogue"]) for s in scenes)[:900]
+    for _ in range(3):
+        if not re.search(_SLOGANS, script["title"], re.I):
+            return
+        script["title"] = llm.ask_json(system, f"Récit : {said}\n\nLe titre « {script['title']} » est refusé : il rappelle un slogan politique. Donne un autre titre de film, 2 à 6 mots, tiré d'un objet, d'un lieu ou d'un geste du récit. Sans les mots « sang », « terre », « sol » ni « race ».", _obj(title=S), check=ctx.check)["title"].strip()
+    if re.search(_SLOGANS, script["title"], re.I):
+        script["title"] = next((p["name"] for p in script["places"] if p["name"]), "Sans titre")
 
 
 def _one_speaker(scenes, chars=()):
@@ -524,7 +565,10 @@ Ignore ce qui concerne la durée, la voix, la musique, les sons ou le style. Lis
                      _obj(missing=_arr(_obj(need=I, index=I, visual=S), hi=len(needs))), temperature=.2, check=ctx.check)
     for m in r["missing"]:
         if 0 <= m["index"] < len(scenes) and 0 <= m["need"] < len(needs) and len(m["visual"].strip()) > 20:
-            scenes[m["index"]]["visual"] = m["visual"].strip()
+            s, new = scenes[m["index"]], m["visual"].strip()
+            key = lambda t: {w[:5] for w in re.findall(r"[a-z]{4,}", t.lower())}
+            # Une réécriture qui perd l'action (« The scene takes place in 1920 ») s'ajoute à l'image au lieu de la remplacer.
+            s["visual"] = new if len(key(s["visual"]) & key(new)) >= .5 * len(key(s["visual"])) else s["visual"].strip().rstrip(".") + ". " + new
             scenes[m["index"]]["corrected"] = f"Ajouté pour respecter la demande : {needs[m['need']]}"
 
 
