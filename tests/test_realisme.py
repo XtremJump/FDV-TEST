@@ -625,3 +625,13 @@ def test_seconde_prise_sans_la_consigne_fautive(usine, monkeypatch):
     usine.prises = [2] + [9] * len(plans(pid))
     lancer("generate", pid)
     assert "Soldiers appear" in vus[0] and "Soldiers" not in vus[-1] and "deserted" in vus[-1]
+
+
+def test_prise_ratee_demandee_a_la_main_signalee(usine):
+    pid = prepare("cinema")
+    lancer("generate", pid)
+    usine.prises = [2, 2, 2]
+    sid = plans(pid)[1]["id"]
+    assert lancer("clip", pid, scene=sid)["status"] == "done"
+    assert plans(pid)[1]["assets"]["clip"]["score"] == 2
+    assert any("Plan 2" in str(w) and "défaut visible" in str(w) for w in db.get_project(pid)["doc"]["warnings"])

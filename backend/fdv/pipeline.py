@@ -435,6 +435,9 @@ def _keep_clip(ctx, pid, sid, t, force):
     if t["score"] is not None and t["score"] < (KEEP_ALIVE if t.get("alive") else KEEP_CLIP) and not force and not c["talk"]:
         patch_scene(pid, sid, lambda x: x["assets"].update(clip=None, clip_refused={"sig": c["sig"], "issues": t["issues"], "score": t["score"]}))
         return
+    if force and t["score"] is not None and t["score"] < KEEP_CLIP:      # demandé à la main : il est gardé, mais jamais en silence
+        n = next(i for i, x in enumerate(d["scenes"]) if x["id"] == sid) + 1
+        warn(pid, f"Plan {n} : la nouvelle prise a un défaut visible ({t['issues'] or 'rendu raté'}). Relance-la, ou choisis « image » pour ce plan.")
     rel, done = f"plans/{sid}-{c['sig']}-{int(time.time())}.mp4", []
     if comfy.can_polish():
         for k, f in enumerate(t["files"]):       # morceau par morceau : la mémoire ne dépend pas de la longueur du plan
