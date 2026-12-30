@@ -98,6 +98,11 @@ def _no_gear(text, strict=True) -> str:
     return re.sub(r",?\s*\b(shot|filmed|captured) (on|with) [^,.;]*(camera|lens|film|\d+ ?mm)[^,.;]*|,\s*[^,.;]*\b(\d+ ?mm|anamorphic|telephoto)\b[^,.;]*", "", text, flags=re.I)
 
 
+def _brief_look(look) -> str:
+    """En gros plan, le décor n'est qu'un fond : décrit en entier, il prend la place du sujet."""
+    return ", ".join(re.split(r"[,.;:]\s+", look)[:2])
+
+
 def compose_prompt(doc, sc) -> str:
     """Description complète envoyée au générateur d'images. Personnages et décor y sont répétés mot pour mot d'un plan à l'autre : c'est la mémoire visuelle."""
     kind = doc["brief"]["style"]
@@ -108,7 +113,7 @@ def compose_prompt(doc, sc) -> str:
     zone = next(iter((doc["script"].get("intent") or {}).get("climats") or []), None)
     # Sans rappel du climat, le générateur dessine par défaut une savane autour d'une hutte.
     nature = cinema.NATURE.get(zone, "") if not cinema.indoors(sc, place) else ""
-    bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, place and "Location: " + _no_gear(place["look"], False).strip().rstrip("."), nature,
+    bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, place and "Location: " + _no_gear(_brief_look(place["look"]) if sc["shot"] in cinema.CLOSE else place["look"], False).strip().rstrip("."), nature,
             _no_gear(sc["light"]) or place and _no_gear(place.get("light", "")), _no_gear(doc["script"].get("look", "")), cinema.DEPTH.get(sc["shot"], "") if kind in REAL_STYLES else "",
             style, REAL if kind in REAL_STYLES else "", sc.get("fix", "").strip().rstrip(".")]
     return ". ".join(b.strip().rstrip(".") for b in bits if b) + ". No text, no watermark, no logo."
@@ -239,7 +244,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
 « emotion » : le ton du narrateur, pas ce que ressentent les personnages. Dans un documentaire ou un reportage : le plus souvent « neutre », parfois « grave », « mysterieux » ou « emerveille ». Garde le même ton sur plusieurs plans.
 « ambience » : le fond sonore réel du lieu montré ({', '.join(f'{k} = {v}' for k, v in AMBIENCES.items())}). « aucune » si rien ne convient.
 {TALK if talk else ''}« visual » : précise le nombre exact de sujets (« one single adult », « a group of five ») et où chacun se trouve. Une seule action, simple et possible. Le cadrage se dit seulement dans « shot », pas ici. Une seule scène continue, jamais d'écran partagé ni de montage de plusieurs images.
-« transition » mène au plan suivant : le plus souvent « coupe », « fondu » entre deux idées, « noir » en fin de partie. Varie les cadrages et les mouvements."""
+« transition » mène au plan suivant : le plus souvent « coupe », « fondu » entre deux idées, « noir » en fin de partie. Varie les cadrages et les mouvements. Chaque plan montre un sujet différent (un paysage, un visage, un geste, un objet, un animal) : le décor étant déjà décrit, ne le répète pas dans « visual »."""
             res = llm.ask_json(system, ask, _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
             got = _spoken(res)
             if got < words * .85 and brief["type"] not in ("musical", "film"):
@@ -270,6 +275,8 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     _cover(system, intent, scenes, ctx)
     for sc in scenes:
         _framing(sc)
+    for sc in scenes:
+        _still_empty(sc)
     scenes = _short(_one_speaker(scenes, chars))
     cinema.direct(scenes, places)
     return script, scenes
@@ -319,6 +326,19 @@ def _framing(s):
             rest = s["visual"][m.end():]
             s["shot"], s["visual"] = shot, rest[0].upper() + rest[1:]
             return
+
+
+_WHO = r"\b(?:m[ae]n|wom[ae]n|child(?:ren)?|boys?|girls?|people|persons?|figures?|crowds?|soldiers?|warriors?|legionar\w+|riders?|villagers?|farmers?|artisans?|craftsm[ae]n|peasants?|kings?|queens?|brothers?|hands?|face|he|she|his|her)\b"
+
+
+def peopled(s) -> bool:
+    return bool(s["characters"] or re.search(_WHO, s["visual"], re.I))
+
+
+def _still_empty(s):
+    """Un mouvement qui parle de gens absents de l'image les fait surgir de nulle part dans le plan animé."""
+    if re.search(_WHO, s["motion_prompt"], re.I) and not peopled(s):
+        s["motion_prompt"] = "Mist, light and vegetation move gently in the wind"
 
 
 def _hush(scenes):
@@ -426,13 +446,14 @@ def _review(system, brief, scenes, src, ctx):
 {listing}
 
 Signale uniquement les vraies erreurs : anachronisme, fait contredit par les sources, chiffre inventé, espèce ou objet impossible, image sans rapport, mauvaise échelle, action physiquement impossible.
-Pour chacune : le numéro du plan, le problème en une phrase, la narration corrigée (français, même longueur) et l'image corrigée (anglais). Liste vide si tout est juste.""",
-                         _obj(errors=_arr(_obj(index=I, problem=S, narration=S, visual=S), hi=size)), temperature=.2, check=ctx.check)
+Pour chacune : le numéro du plan, le problème en une phrase, la narration corrigée (français, même longueur), l'image corrigée (anglais) et le mouvement corrigé (« motion », anglais, sans rien ni personne qui ne soit pas dans l'image). Liste vide si tout est juste.""",
+                         _obj(errors=_arr(_obj(index=I, problem=S, narration=S, visual=S, motion=S), hi=size)), temperature=.2, check=ctx.check)
         for e in r["errors"]:
             if 0 <= e["index"] < len(part) and e["narration"].strip():
                 s = part[e["index"]]
                 s["sounds_old"] = e["visual"].strip() not in ("", s["visual"].strip())
                 s["narration"], s["visual"] = e["narration"].strip(), e["visual"].strip() or s["visual"]
+                s["motion_prompt"] = e.get("motion", "").strip() or s["motion_prompt"]
                 s["corrected"] = e["problem"]
 
 

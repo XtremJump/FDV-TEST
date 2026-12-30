@@ -560,12 +560,14 @@ def test_plan_anime_juge_sur_des_defauts_surs(monkeypatch, maison):
                 return {"evidence": "", "innocent": "someone off camera", "real": vrai}
             return {"seen": "", "ordinary": [], "pours": "no", "defects": [], "alive": False, "newcomer": "no", "newcomer_fits": True} | next(reps)
         monkeypatch.setattr(controle.llm, "ask_json", rep)
-        return controle.review_clip(f, wanted, until=4)["score"]
+        r = controle.review_clip(f, wanted, until=4)
+        assert not (r["alive"] and any(d["kind"] in ("epoque", "apparition") and d["severity"] > 1 for d in r["defects"]))      # des intrus ne sauvent pas un plan
+        return r["score"]
     jet = {"pours": "a stream of liquid from the sky"}
     assert juge([jet, jet]) < pipeline.KEEP_CLIP                                  # sans excuse possible
     assert juge([jet, jet], "Rain falls on a bowl") >= controle.PASS              # voulu par la scène
     assert juge([jet, {}]) >= controle.PASS and juge([jet, {}], vrai=True) < pipeline.KEEP_CLIP
-    assert pipeline.KEEP_CLIP <= juge([{}, {"newcomer": "man in jeans", "newcomer_fits": False}]) < controle.PASS
+    assert juge([{"alive": True}, {"alive": True, "newcomer": "soldiers with modern helmets", "newcomer_fits": False}]) < pipeline.KEEP_CLIP
     assert juge([{"newcomer": "man in a wool cloak"}, {}]) == 10
     grave = lambda kind, detail: {"defects": [{"kind": kind, "detail": detail, "severity": 3}]}
     assert juge([grave("apparition", "La matière tombe du vide"), grave("physique", "Le bol bascule seul")]) < pipeline.KEEP_CLIP      # deux genres, un même raté
@@ -604,3 +606,22 @@ def test_interieur_decide_plan_par_plan():
     assert cinema.indoors(plan("Two men talk"), {"inside": True, "look": "Stone kitchen"}) and not cinema.indoors(plan("A ship at sea"), {"inside": True, "look": "Cabin"})
     d = {"script": {"places": [lieu], "intent": {"climats": ["tempere"]}}}
     assert pipeline.climates(d, plan("Mist over the thatched huts")) == ["tempere"] and pipeline.climates(d, plan("Inside a dark hut, a man works")) == []
+
+
+def test_mouvement_sans_personne_absente_de_l_image():
+    """Cas réel : la relecture avait retiré les soldats de l'image, pas du mouvement. Ils sont sortis des huttes, en uniforme moderne."""
+    s = script.new_scene(visual="A misty valley with thatched huts", motion_prompt="Soldiers standing still in the mist")
+    script._still_empty(s)
+    assert "oldier" not in s["motion_prompt"] and not script.peopled(s)
+    t = script.new_scene(visual="An old man by the fire", motion_prompt="The man lowers his head")
+    script._still_empty(t)
+    assert t["motion_prompt"] == "The man lowers his head"
+
+
+def test_seconde_prise_sans_la_consigne_fautive(usine, monkeypatch):
+    pid, vus, vrai = prepare("cinema"), [], comfy.clip
+    db.edit_project(pid, lambda d: d["scenes"][0].update(visual="An empty valley", motion_prompt="Soldiers appear", characters=[]))
+    monkeypatch.setattr(comfy, "clip", lambda prompt, *a, **k: vus.append(prompt) or vrai(prompt, *a, **k))
+    usine.prises = [2] + [9] * len(plans(pid))
+    lancer("generate", pid)
+    assert "Soldiers appear" in vus[0] and "Soldiers" not in vus[-1] and "deserted" in vus[-1]
