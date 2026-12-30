@@ -98,7 +98,7 @@ def investigate(brief, ctx) -> tuple[list[dict], list[str]]:
     brief["_drama"] = bool(p.get("drame")) and not brief["_scene"]
     brief["_subject"], brief["_year"] = (p.get("sujet") or "").strip(), (re.findall(r"\d{2,4}", p.get("annee") or "") or [""])[0]
     ctx.progress(.04, "Recherche : lecture des sources")
-    got, notes = enquete.collect(p, links(brief), ctx.check)
+    got, notes = enquete.collect({**p, "prompt": "" if chosen else brief["prompt"]}, links(brief), ctx.check)
     if not got:
         raise UserError("Aucune source fiable trouvée, donc rien n'a été écrit. " + " ".join(notes) + " Précise le sujet, ou colle un ou deux liens d'articles.")
     ctx.progress(.07, "Recherche : tri des sources")
@@ -178,6 +178,8 @@ def select(brief, got, ctx, most=6) -> list[dict]:
     ids += [k for k, s in enumerate(got) if name and k not in ids and name in _flat(s["title"]).split(" ")][:1]      # la page qui porte le nom du sujet
     if ids and not any(got[k].get("frame") for k in ids):        # le lieu montré ne doit pas être inventé, faute de source
         ids[1:1] = [k for k, s in enumerate(got) if s.get("frame")][:1]
+    event = [k for k, s in enumerate(got) if enquete.titled(s, brief["prompt"]) and s["kind"] == "encyclopedie"]       # la page de l'événement demandé passe toujours en premier
+    ids = event[:1] + [k for k in ids if k not in event[:1]]
     return [got[k] for k in ids[:most]]
 
 
@@ -496,9 +498,54 @@ def verify(rows, sources, ctx, found=None, story="", scene="") -> list[dict]:
     return out
 
 
+def dot(scenes):
+    """Une phrase finit par un point, et ses preuves suivent."""
+    for s in scenes:
+        t = s["narration"].strip()
+        if re.search(r"[\w»)]$", t) and not t.endswith((". »", "! »", "? »")):
+            last = (sentences(t) or [t])[-1]
+            s["narration"] = t + "."
+            for p in s.get("proofs", []):
+                p["text"] += "." if p["text"] == last else ""
+            if s.get("cleared"):
+                s["cleared"] = [x + "." if x == last else x for x in s["cleared"]]
+
+
+def echoes(scenes, ctx) -> list:
+    """« Les femmes et les enfants embarquent » puis « On évacue d'abord les femmes et les enfants » : le même fait, dit deux fois, ne reste qu'une fois."""
+    from .script import I, _arr, _obj
+    rows = [(s, t) for s in scenes for t in sentences(s["narration"])]
+    if len(rows) < 3:
+        return scenes
+    r = llm.ask_json("Tu es relecteur. Tu repères les redites.", "Récit, phrase par phrase :\n" + "\n".join(f"{k}. {t}" for k, (_, t) in enumerate(rows))
+                     + "\n\n« redites » : les paires de phrases qui racontent le MÊME fait ou la même étape avec d'autres mots. « garde » : la plus précise ; « retire » : l'autre. Deux étapes différentes d'un même événement ne sont pas une redite. Liste vide si rien ne se répète.",
+                     _obj(redites=_arr(_obj(garde=I, retire=I), hi=4)), temperature=0, check=ctx.check)
+    gone = set()
+    for x in r["redites"]:
+        if 0 <= x["retire"] < len(rows) and 0 <= x["garde"] < len(rows) and x["garde"] != x["retire"] and x["garde"] not in gone and len(gone) < len(rows) // 3:
+            gone.add(x["retire"])
+    for k in gone:
+        s, t = rows[k]
+        s["narration"] = " ".join(x for x in sentences(s["narration"]) if x != t)
+        s["proofs"], s["moved"] = [p for p in s["proofs"] if p["text"] != t], True
+    return [s for s in scenes if s["narration"].strip()]
+
+
+def sourced(scenes):
+    """Reconstitution : le geste est imaginé, mais le chaudron ou le bouclier vient d'une page lue. Ce lien reste visible."""
+    stem = lambda t: {w[:5] for w in _flat(t).split() if len(w) > 4}
+    for s in scenes:
+        for f in s.pop("details", []):
+            for t in sentences(s["narration"]):
+                if stem(t) & stem(f["text"] + " " + f["quote"]) and not any(p["quote"] == f["quote"] for p in s["proofs"]):
+                    s["proofs"].append({"text": t, "source": f["source"], "quote": f["quote"], "detail": True})
+        s["sources"] = list(dict.fromkeys(p["source"] for p in s["proofs"]))
+
+
 def prove(scenes, sources, ctx, rounds=3, found=None, scene="") -> tuple[list, list[str]]:
     """Vérifie, corrige puis retire. Rend les plans dont chaque phrase est prouvée ou n'affirme rien, et les remarques."""
     done, cut = {}, []
+    dot(scenes)
     for tour in range(rounds + 1):       # la dernière relit les faits remis en secours
         rows = list(dict.fromkeys(t for s in scenes for t in sentences(s["narration"]) if t not in done))
         if not rows:
@@ -583,7 +630,8 @@ def sky(found, sources, rows):
     """Brouillard et lune partent des images dès qu'une page les dément : le modèle les remet par habitude."""
     said = " ".join(s["text"] for s in sources) + " ".join(f["text"] + " " + f["quote"] for f in found)
     bad = [p for p, no in ((_FOG, r"mer d['’]huile|sans (?:brume|brouillard)|(?:nuit|temps|ciel) (?:tr[èe]s |parfaitement |particulièrement )?(?:clair|dégagé|étoilé)e?|sans nuages?|clear (?:night|sky)|flat calm"),
-                           (_MOON, r"(?:sans|pas de|absence de) (?:clair de )?lune|nouvelle lune|moonless|no moon")) if re.search(no, said, re.I)]
+                           (r"(?:round(?:ed)?|circular)(?=\s+(?:\w+\s+){0,3}(?:hut|house|dwelling|home|cottage|roundhouse)s?\b)", r"\A(?!.*(?:maisons?|huttes?|habitations?|cabanes?|plan)[^.]{0,40}(?:rond|circulaire))"),
+                           (_MOON, r"(?:sans|pas de|absence de) (?:clair de )?lune|nouvelle lune|moonless|no moon")) if re.search(no, said, re.I | re.S)]
     for x, keys in rows:
         for k in keys:
             t = x.get(k) or ""
@@ -762,10 +810,26 @@ Ajoute {need} plans qui enrichissent ce récit avec ces faits seulement. « apre
 
 def match_images(system, scenes, ctx, known=""):
     """Un texte coupé ou corrigé peut ne plus parler de ce que montre le plan : image et mouvement sont refaits d'après la phrase."""
+    _redraw(system, scenes, ctx, known)
+    if _twins(scenes):          # deux plans ont reçu la même image : le second est refait
+        _redraw(system, scenes, ctx, known)
+    for s in scenes:
+        s.pop("twin", None)
+
+
+def _twins(scenes) -> bool:
+    seen, found = [], False
+    for s in scenes:
+        w = set(_flat(s["visual"]).split())
+        if w and any(len(w & o) / len(w | o) > .8 for o in seen):
+            s["moved"] = s["twin"] = found = True
+        seen.append(w)
+    return found
+
+
+def _redraw(system, scenes, ctx, known):
     from .script import S, _arr, _obj
-    for a, b in zip(scenes, scenes[1:]):
-        if _flat(a["visual"]) == _flat(b["visual"]):
-            b["moved"] = b["twin"] = True
+    _twins(scenes)
     at = {id(s): k for k, s in enumerate(scenes)}
     moved = [s for s in scenes if s.pop("moved", False) and not s["dialogue"]]
     for i in range(0, len(moved), 8):
@@ -776,7 +840,7 @@ def match_images(system, scenes, ctx, known=""):
 {(chr(10) + 'Ce que l’on sait des lieux et des conditions, à ne pas contredire :' + chr(10) + known) if known else ''}
 
 Pour chacun des {len(part)} plans, dans l'ordre :
-« image » : en anglais, ce qui montre exactement ce que dit sa narration : le sujet dont elle parle, son action, son lieu, son moment, avec le nombre exact de sujets. Le sujet de la phrase se voit nettement et il est nommé en clair (« the RMS Titanic, a huge ocean liner with four funnels », pas seulement la mer autour). Deux plans voisins montrent des sujets différents. Une image qui convient déjà est recopiée.
+« image » : en anglais, ce qui montre exactement ce que dit sa narration : le sujet dont elle parle, son action, son lieu, son moment, avec le nombre exact de sujets. Le sujet de la phrase se voit nettement et il est nommé en clair (« the RMS Titanic, a huge ocean liner with four funnels », pas seulement la mer autour). Deux plans voisins montrent des sujets différents. Un personnage porte la tenue de sa fiche, sans manteau ni chapeau ajouté. Une image qui convient déjà est recopiée.
 « mouvement » : en anglais, un seul mouvement simple de ce qui est VISIBLE dans cette image. Personne ne bouge dans une image sans personne.""",
                          _obj(plans=_arr(_obj(image=S, mouvement=S), len(part), len(part))), temperature=.4, check=ctx.check)
         for s, v in zip(part, r["plans"]):
@@ -785,8 +849,6 @@ Pour chacun des {len(part)} plans, dans l'ordre :
                     s["visual"], s["sounds_old"] = v["image"].strip(), True
                 if len(v["mouvement"].strip()) > 5:
                     s["motion_prompt"] = v["mouvement"].strip()
-    for s in scenes:
-        s.pop("twin", None)
 
 
 def split(scenes):
@@ -857,6 +919,7 @@ def finish(system, script, scenes, sources, found, brief, ctx) -> tuple[list, li
     intent = script.get("intent") or {}
     scene = " ".join([brief["prompt"], intent.get("epoque", ""), intent.get("lieu", ""), brief.get("_subject", ""), brief.get("_year", "")]) if brief.get("_scene") else ""
     scenes, notes = prove(scenes, sources, ctx, 3, found, scene)
+    scenes = echoes(scenes, ctx)
     scenes = scenes if scene else extend(system, scenes, sources, found, want, ctx)
     scenes = trim(essential(scenes, found, brief), want, brief, ctx)
     own_words(scenes, sources, found, ctx)
@@ -864,24 +927,27 @@ def finish(system, script, scenes, sources, found, brief, ctx) -> tuple[list, li
         script["scene"] = scene
         notes.append("Scène reconstituée : les gestes des gens anonymes sont imaginés, le cadre et les faits viennent des sources.")
         announce(system, scenes, brief, scene, ctx)
+        dot(scenes)
+        sourced(scenes)
     else:
         opening(system, scenes, sources, found, brief, ctx)
     scenes = split(scenes)
-    prove_title(script, found, brief, ctx)
+    prove_title(script, found, brief, ctx, " ".join(s["narration"] for s in scenes))
     notes += lone(scenes)
     if sum(len(s["narration"].split()) for s in scenes) < want * .7:
         notes.insert(0, "La vidéo est plus courte que demandé : les sources ne permettent pas d'en dire plus sans inventer. Ajoute des liens pour l'allonger.")
     return scenes, notes
 
 
-def prove_title(script, found, brief, ctx):
+def prove_title(script, found, brief, ctx, told=""):
     """Le titre s'affiche à l'écran : un mot faux (« abysses » pour un haut-fond) suffit à tromper."""
     from .script import S, _enum, _obj
     r = llm.ask_json("Tu es vérificateur de faits, strict et littéral. Tu ne te sers que des faits fournis.", f"""Faits prouvés :
 {numbered(found)}
 
+Ce que raconte la vidéo : « {told} »
 Titre de la vidéo : « {script['title']} »
-« avis » : « faux » si un mot du titre contredit ces faits, exagère, ou situe le sujet là où il n'est pas ; « juste » sinon. Une image poétique claire est permise.
+« avis » : « faux » si un mot du titre contredit ces faits, s'il dit autre chose ou le contraire de ce que raconte la vidéo (« L'essor » pour une veille de bataille), exagère, ou situe le sujet là où il n'est pas ; « juste » sinon. Une image poétique claire est permise.
 « titre » : le titre, ou s'il est faux un nouveau titre exact et accrocheur, 3 à 7 mots, sans point.""", _obj(avis=_enum(["juste", "faux"]), titre=S), temperature=.2, check=ctx.check)
     new = r["titre"].strip(" «».\"")
     if r["avis"] == "faux" and 0 < len(new.split()) <= 9:
@@ -897,5 +963,5 @@ def recheck(doc, narration, ctx) -> dict:
 def pending(scene) -> list[str]:
     """Phrases changées depuis la dernière vérification."""
     known = {p["text"] for p in scene.get("proofs", [])} | set(scene.get("cleared", []))
-    noted = " ".join(scene.get("checks", []))
-    return [t for t in sentences(scene["narration"]) if t not in known and t not in noted]
+    noted, bare = " ".join(scene.get("checks", [])), {t.rstrip(" .!?…") for t in known}
+    return [t for t in sentences(scene["narration"]) if t.rstrip(" .!?…") not in bare and t not in noted]

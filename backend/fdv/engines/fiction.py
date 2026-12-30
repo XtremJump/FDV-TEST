@@ -32,7 +32,7 @@ Invente l'histoire AVANT de l'écrire, à la taille de cette durée : un seul fi
 « chronologie » : {max(3, min(12, shots))} événements au plus, dans l'ordre où ils arrivent, chacun causé par un précédent. Aucun hasard ne sauve un personnage.
 « indices » : ce qui est posé tôt et sa résolution plus tard.
 « fin » : un seul fait précis, sous les yeux du spectateur, en une phrase simple. Il répond à la question du début et découle du dernier événement. Pas de morale, pas de « prouvant que », pas de deuxième révélation. Ce qui était inconnu (une ombre, une voix, un objet) est identifié : on sait qui c'est, ou ce que c'est.
-« derniere_phrase » : la phrase exacte que dira le narrateur à la fin, 8 à 18 mots. Elle dit ce fait clairement, pour quelqu'un qui n'a rien lu d'autre, et donne envie de revoir le début. Elle nomme une personne ou une chose et ce qui lui est arrivé, comme « Le gardien qui lui répondait était mort depuis dix ans. » Jamais une formule sur la lumière, le monde, le temps ou le destin.
+« derniere_phrase » : la phrase exacte que dira le narrateur à la fin, 8 à 18 mots. Elle dit ce fait clairement, pour quelqu'un qui n'a rien lu d'autre, et donne envie de revoir le début. Elle nomme une personne ou une chose et ce qui lui est arrivé, comme « Le gardien qui lui répond est mort depuis dix ans. » Jamais une formule sur la lumière, le monde, le temps ou le destin.
 Chaque événement se voit ou s'entend : un geste, une parole précise, un objet, un fait. Interdits : « elle comprend que », « une certitude », « son destin », les symboles et les états d'âme à la place d'une action.
 Écris mot pour mot les paroles, les questions et les messages importants : si un message apparaît, on sait ce qu'il dit. La fin apporte une information nouvelle qui change le sens du début.
 Prénoms possibles, si l'époque et le pays le permettent : {', '.join(random.sample(NAMES, 8))}. N'utilise aucune personne réelle.""", _schema(), temperature=.9, check=ctx.check)
@@ -59,8 +59,8 @@ def last_words(system, b, ctx) -> str:
 Question du début : « {b['promesse']} »
 Personnages : {' ; '.join(p['nom'] + ', ' + p['role'] for p in b['personnages'])}
 
-Écris 4 façons différentes de dire cette fin, pour la voix du narrateur, 8 à 18 mots chacune. Chaque phrase raconte un fait à quelqu'un qui n'a rien lu : QUI (son prénom, avec le lien si besoin : « son frère Yann »), CE QUI LUI EST ARRIVÉ, avec un détail précis (un lieu, un objet, une durée). Verbe d'action, mots de tous les jours.
-Bon : « Son frère Yann était là depuis dix ans, enfermé derrière le mur de la lanterne. » Mauvais : « Le phare ne guide pas les vivants, il garde les morts. »""", _obj(phrases=_arr(S, 4, 4)), temperature=.7, check=ctx.check)["phrases"]
+Écris 4 façons différentes de dire cette fin, pour la voix du narrateur, 8 à 18 mots chacune. Chaque phrase raconte un fait à quelqu'un qui n'a rien lu : QUI (le prénom écrit dans « Personnages » ci-dessus, avec le lien si besoin), CE QUI LUI EST ARRIVÉ, avec un détail précis (un lieu, un objet, une durée). Verbe d'action, mots de tous les jours. Récit au présent : le présent pour ce qui se passe, le passé composé pour ce qui est arrivé avant, jamais l'imparfait.
+Bon : « Le fils du boulanger est enfermé derrière ce mur depuis dix ans. » Mauvais : « Le phare ne guide pas les vivants, il garde les morts. »""", _obj(phrases=_arr(S, 4, 4)), temperature=.7, check=ctx.check)["phrases"]
 
     def worth(t):
         w = set(_flat(t).split())

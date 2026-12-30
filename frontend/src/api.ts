@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react'
 
 export type Opt = { id: string; name: string; note?: string }
 export type Kind = Opt & { factual: boolean; never_true: boolean }
-export type Proof = { text: string; source: string; quote: string }
+export type Proof = { text: string; source: string; quote: string; detail?: boolean }
 export type Line = { text: string; start: number; end: number; engine: string; doubt: boolean; wer: number | null; heard: string; file: string; takes: number; who?: string }
 export type Try = { n: number; file: string; score: number | null; issues: string }
 export type Media = { file: string; origin: string; name?: string; score?: number | null; issues?: string; tries?: Try[]; talk?: boolean; takes?: number } | null

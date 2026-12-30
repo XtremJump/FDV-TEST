@@ -522,3 +522,49 @@ def test_brouillard_et_lune_dementis():
     garde = {"visual": "A village in the morning mist"}
     verite.sky([], [{"text": "Un village au bord d'une rivière."}], [(garde, ("visual",))])
     assert garde["visual"].endswith("mist")
+
+
+def test_page_de_l_evenement_en_premier(monkeypatch):
+    from fdv.engines import research
+    assert enquete.subject("La vraie histoire du naufrage du Titanic") == "naufrage du Titanic" and not enquete.subject("La veille d'une bataille contre les Romains, à l'aube, dans un village gaulois en 52")
+    got = [{"title": t, "site": "W", "date": "", "text": "x", "kind": "encyclopedie"} for t in ("Below Deck", "Époque édouardienne", "Naufrage du Titanic")]
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"keep": [0]})
+    assert verite.select({"prompt": "La vraie histoire du naufrage du Titanic"}, got, Ctx)[0]["title"] == "Naufrage du Titanic"
+    assert research.is_fiction("Below Deck est une émission de télé-réalité américaine diffusée depuis 2013.", "navire")
+
+
+def test_redite_retiree(monkeypatch):
+    s = [script.new_scene(narration=t) for t in ("Le choc survient.", "Les femmes et les enfants embarquent.", "On évacue d'abord les femmes et les enfants.", "Le navire sombre.")]
+    for x in s:
+        x["proofs"] = []
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"redites": [{"garde": 2, "retire": 1}, {"garde": 9, "retire": 0}]})
+    assert [x["narration"] for x in verite.echoes(s, Ctx)] == ["Le choc survient.", "On évacue d'abord les femmes et les enfants.", "Le navire sombre."]
+
+
+def test_detail_d_une_scene_garde_sa_source():
+    s = script.new_scene(narration="Une femme remue un chaudron de bronze.")
+    s.update(proofs=[], details=[{"text": "Les Gaulois cuisinent dans des chaudrons.", "quote": "la viande cuit dans un chaudron", "source": "S2"}, {"text": "Le rempart est en bois.", "quote": "rempart de bois", "source": "S1"}])
+    verite.sourced([s])
+    assert s["sources"] == ["S2"] and s["proofs"][0]["detail"] and "details" not in s
+
+
+def test_point_ajoute_sans_perdre_la_preuve():
+    s = script.new_scene(narration="Il coule. Il fait froid")
+    s.update(proofs=[{"text": "Il fait froid", "source": "S1", "quote": "q"}], cleared=["Il coule.", "Il fait froid"])
+    verite.dot([s])
+    assert s["narration"] == "Il coule. Il fait froid." and s["proofs"][0]["text"] == "Il fait froid." and not verite.pending(s)
+
+
+def test_maison_ronde_seulement_si_une_source_le_dit():
+    a, b = {"visual": "Smoke rises from round thatched huts"}, {"visual": "Smoke rises from round thatched huts"}
+    verite.sky([], [{"text": "Les maisons sont en bois."}], [(a, ("visual",))])
+    verite.sky([], [{"text": "Des huttes de forme circulaire."}], [(b, ("visual",))])
+    assert "round" not in a["visual"] and "thatched huts" in a["visual"] and "round" in b["visual"]
+
+
+def test_images_identiques_refaites(monkeypatch):
+    s = [script.new_scene(narration=f"Phrase {k}.", visual=v) for k, v in enumerate(("A ship at sea at night", "Lifeboats lowered by crew", "Lifeboats lowered by crew"))]
+    n = []
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: n.append(1) or {"plans": [{"image": "A tall iceberg in calm dark water", "mouvement": "slow drift"}]})
+    verite.match_images("s", s, Ctx)
+    assert s[2]["visual"].startswith("A tall iceberg") and len(n) == 1

@@ -282,6 +282,19 @@ def papers(web, plan, want=3) -> list[dict]:
     return out
 
 
+def subject(prompt) -> str:
+    """« La vraie histoire du naufrage du Titanic » : on cherche « naufrage du Titanic ». Rien si la demande est longue."""
+    t = re.sub(r"(?i)^\s*(?:raconte(?:-moi)?|fais(?:-moi)?|cr[ée]e|une?|la|l['’]|le|vid[ée]o|documentaire|reportage|vraie?|v[ée]ritable|histoire|sur|de|du|des|d['’]|\s|:|,)+(?=\S)", "", prompt.split("\n")[0].split(".")[0]).strip(" .!?")
+    return t if 0 < len(t.split()) <= 7 else ""
+
+
+def titled(source, prompt) -> bool:
+    """Le titre de la page est-il contenu mot pour mot dans la demande ?"""
+    t = [w for w in re.findall(r"\w+", plain(source["title"])) if len(w) > 3]
+    asked = set(re.findall(r"\w+", plain(prompt)))
+    return len(t) >= 2 and all(w in asked for w in t)
+
+
 def collect(plan, links=(), check=None) -> tuple[list[dict], list[str]]:
     """Toutes les sources candidates, et ce qui n'a pas pu être lu. plan : {fr, en, domaine, recent}."""
     web, out, notes = Web(check), [], []
@@ -296,7 +309,8 @@ def collect(plan, links=(), check=None) -> tuple[list[dict], list[str]]:
             notes.append(f"Ce lien n'a pas pu être lu (page protégée, payante ou absente) : {u[:120]}")
     online = bool(out)
     try:
-        wiki = research.search(plan["fr"], per_query=1, total=3 if plan["recent"] else 5, full=True, check=check)
+        ask = list(dict.fromkeys([q for q in [subject(plan.get("prompt", ""))] if q] + plan["fr"]))       # la demande elle-même d'abord : c'est souvent le titre de la page
+        wiki = research.search(ask, per_query=1, total=3 if plan["recent"] else 5, full=True, check=check)
         if len(wiki) < 2:
             wiki = research.search(plan["fr"], total=4, full=True, check=check) or wiki
         out += [{**s, "kind": "encyclopedie", "date": "", "site": "Wikipédia"} for s in wiki]
