@@ -918,11 +918,11 @@ def announce(system, scenes, brief, scene, ctx):
         return
     new = llm.ask_json(system, f"""Demande : « {brief['prompt'][:400]} »
 Première phrase du récit : « {old} »
-Récris-la pour qu'elle commence par « Imaginons » et dise le lieu, l'époque et le moment de la demande, puis garde ce que fait la personne, 12 à 25 mots. N'ajoute aucun autre fait.""", _obj(phrase=S), temperature=.4, check=ctx.check)["phrase"].strip()
-    if not re.match(r"imaginons\b", new, re.I) or invented(new, scene, None):
-        new = "Imaginons cette scène, reconstituée d'après les sources. " + old
-    first["narration"] = first["narration"].replace(old, new, 1)
-    first["proofs"] = [p for p in first["proofs"] if p["text"] != old or old in new]
+Écris la phrase d'ouverture qui vient juste AVANT elle : elle commence par « Imaginons » et dit seulement le lieu, l'époque et le moment de la demande, 6 à 14 mots (« Imaginons un village gaulois, à l'aube, en 52 avant notre ère. »). Ni personne, ni geste, ni autre fait.""", _obj(phrase=S), temperature=.4, check=ctx.check)["phrase"].strip()
+    if not re.match(r"imaginons\b", new, re.I) or invented(new, scene, None) or len(new.split()) > 17 or len(sentences(new)) > 1:
+        new = "Imaginons cette scène, reconstituée d'après les sources."
+    new = new if re.search(r"[.!?…]$", new) else new + "."
+    first["narration"] = f"{new} {first['narration']}"          # deux phrases : un plan trop long sera coupé entre elles
     first["cleared"], first["moved"] = sentences(new) + first["cleared"], True
 
 

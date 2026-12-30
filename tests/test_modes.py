@@ -499,7 +499,12 @@ def test_scene_reconstituee_annoncee(monkeypatch):
     kept, cut = verite.prove([script.new_scene(narration="Une femme ranime le feu.")], SRC, Ctx, 3, FAITS, demande_)
     assert kept[0]["nature"] == "reconstitution" and not cut
     verite.announce("s", kept, {"prompt": demande_}, demande_, Ctx)
-    assert kept[0]["narration"].startswith("Imaginons un village gaulois")
+    assert kept[0]["narration"] == "Imaginons un village gaulois, à l'aube, en 52 avant notre ère. Une femme ranime le feu."
+    long = script.new_scene(narration="Une femme broie du millet.")
+    long.update(proofs=[], cleared=[])
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"phrase": "Imaginons un village " + "et un autre village " * 8})
+    verite.announce("s", [long], {"prompt": demande_}, demande_, Ctx)
+    assert long["narration"].startswith("Imaginons cette scène, reconstituée")
 
 
 def test_noms_de_la_demande_permis_dans_une_scene():
