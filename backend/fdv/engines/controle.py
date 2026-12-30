@@ -168,13 +168,14 @@ def _place(r, view, climates, asked, check=None, period=""):
 
 def _heads(r, halves, check=None):
     """Tête cachée par une hotte ou une poutre : invisible sur l'image entière, vue à chaque fois sur les moitiés agrandies."""
-    from .script import S, _obj
+    from .script import I, S, _obj
     for v in halves:
-        p = llm.ask_json(_SYS, """Look at each person whose shoulders are visible in this picture.
-"persons": for each one, from left to right, say where the forehead and the eyes are, and what is in front of them.
-"covered": true only if an object of the scene (hood, beam, shelf, lamp, furniture) covers the forehead and eyes of a person, or if a body has no head. A person seen from behind, in profile, in shadow, out of focus or cut by the edge of the picture is not covered.""",
-                         _obj(persons=S, covered={"type": "boolean"}), temperature=.1, check=check, images=[v])
-        if p.get("covered"):
+        # Mots vérifiés sur 36 vraies images : demander « où sont les yeux » faisait écrire des coordonnées, et le bas d'une image verticale passait pour un corps sans tête.
+        p = llm.ask_json("You describe pictures exactly.", """This is an enlarged part of a picture.
+"why": for each person whose shoulders are visible, say if the forehead and eyes are visible, seen from behind, cut by the edge of the picture, or covered by an object, and which one.
+"covered": number of persons whose forehead and eyes are covered by an OBJECT inside the picture. Seen from behind, in shadow, or cut by the edge of the picture = 0.""",
+                         _obj(why=S, covered=I), temperature=.1, check=check, images=[v])
+        if p.get("covered", 0) > 0:
             r["defects"].append({"kind": "visage", "where": "", "detail": "une personne sans tête visible", "severity": 3})
             r["fix"] = "every person's head and face are fully visible, nothing in front of them" + (". " + r["fix"] if r["fix"] else "")
             return

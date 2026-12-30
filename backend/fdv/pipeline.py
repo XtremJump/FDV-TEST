@@ -536,7 +536,7 @@ def do_character(ctx, pid, cid):
                         "4:5", at % 100000 + n * 7919, folder(pid) / rel, ctx)
         db.log_generation(pid, None, "personnage", r["engine"], r["seconds"], r["vram_mb"], c["name"])
         return rel
-    rel = _best_of(ctx, pid, make, f"Portrait of one single person: {c['look']}" + era(d), 1 if d["brief"]["quality"] == "rapide" else 3)
+    rel = _best_of(ctx, pid, make, f"Portrait of one single person on a plain grey background: {c['look']}" + (f"\nTime and place: {when}, in a photo studio" if when else ""), 1 if d["brief"]["quality"] == "rapide" else 3)
     db.edit_project(pid, lambda x: [y.__setitem__("ref", rel) for y in x["script"]["characters"] if y["id"] == cid])
 
 

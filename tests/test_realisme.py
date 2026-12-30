@@ -739,7 +739,7 @@ def test_homme_sans_tete_et_fermeture_eclair(monkeypatch):
         return [(d["kind"], d["severity"]) for d in r["defects"]]
     assert kinds(" 1920, France", zip=True) == [("epoque", 3)] and kinds(" 1920, France", fittings="a plastic tap") == [("epoque", 2)]
     assert not kinds(" 1920, France", fittings="no visible buttons, laces, or zippers") and not kinds(" 2020, France", zip=True)
-    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, images, **k: {"persons": "", "covered": images == ["droite"]})
+    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, images, **k: {"why": "", "covered": int(images == ["droite"])})
     r = {"defects": [], "fix": "", "subjects": []}
     controle._heads(r, ["gauche", "droite"])
     assert controle.score({**r, "matches": True, "realism": 9}, strict=True) < controle.PASS
