@@ -495,8 +495,30 @@ def test_bilan_exige_un_nombre_de_morts():
 def test_scene_reconstituee_annoncee(monkeypatch):
     demande_ = "La veille d'une bataille, dans un village gaulois en 52 avant J.-C."
     assert not verite.invented("Une femme ranime le feu dans la hutte.", demande_, []) and verite.invented("Une femme attend Brennos.", demande_, []) and verite.invented("Trente cavaliers arrivent.".replace("Trente", "30"), demande_, [])
-    monkeypatch.setattr(llm, "ask_json", lambda s, u, schema, **k: {"phrase": "Imaginons un village gaulois, à l'aube, en 52 avant notre ère."} if "phrase" in schema["properties"] else {"genres": ["geste"]} if "genres" in schema["properties"] else {"verdicts": [{"index": 0, "statut": "non_prouve", "preuves": [], "correction": ""}]})
+    monkeypatch.setattr(llm, "ask_json", lambda s, u, schema, **k: {"phrase": "Imaginons un village gaulois, à l'aube, en 52 avant notre ère."} if "phrase" in schema["properties"] else {"instant": "oui", "anachronisme": "non"} if "instant" in schema["properties"] else {"verdicts": [{"index": 0, "statut": "non_prouve", "preuves": [], "correction": ""}]})
     kept, cut = verite.prove([script.new_scene(narration="Une femme ranime le feu.")], SRC, Ctx, 3, FAITS, demande_)
     assert kept[0]["nature"] == "reconstitution" and not cut
-    verite.announce("s", kept, {"prompt": demande_}, Ctx)
+    verite.announce("s", kept, {"prompt": demande_}, demande_, Ctx)
     assert kept[0]["narration"].startswith("Imaginons un village gaulois")
+
+
+def test_noms_de_la_demande_permis_dans_une_scene():
+    d = "La veille d'une bataille contre les Romains, dans un village gaulois, 52 avant J.-C."
+    assert not verite.invented("Imaginons un village de la Gaule, en cinquante-deux avant notre ère.", d, []) and not verite.invented("On attend la légion des Romains.", d, [])
+    assert verite.invented("Une femme attend Vercingétorix.", d, []) and verite.invented("Imaginons un village, en 58.", d, [])
+
+
+def test_plans_dates_remis_dans_l_ordre():
+    p = lambda t, w: {"faits": [{"text": t, "when": w}], "image": ""}
+    o = verite.by_date([p("choc", "14 avril 1912, 23 h 40"), p("froid", ""), p("lancement", "31 mai 1911"), p("naufrage", "15 avril 1912, 2 h 20")])
+    assert [x["faits"][0]["text"] for x in o] == ["lancement", "froid", "choc", "naufrage"]
+    assert verite.moment("52 avant J.-C.") == (-52, 0, 0, 0) and verite.moment("à l'aube") is None
+
+
+def test_brouillard_et_lune_dementis():
+    s = {"visual": "A steamship glides through thick white fog under a full moon, icebergs ahead", "light": "pale moonlight, cold blue tones"}
+    verite.sky([], [{"text": "Une nuit sans lune, une mer d'huile."}], [(s, ("visual", "light"))])
+    assert "fog" not in s["visual"] and "moon" not in s["visual"] + s["light"] and "icebergs ahead" in s["visual"] and "cold blue" in s["light"]
+    garde = {"visual": "A village in the morning mist"}
+    verite.sky([], [{"text": "Un village au bord d'une rivière."}], [(garde, ("visual",))])
+    assert garde["visual"].endswith("mist")
