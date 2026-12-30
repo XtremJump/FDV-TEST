@@ -767,3 +767,21 @@ def test_pas_de_chenes_en_haute_mer():
     assert z("A lighthouse on a cliff above the sea") == ["mer", "tempere"] and z("A hut near oak trees", "Village by the sea") == ["tempere"] and z("Earth seen from orbit") == ["espace"]
     d = {"brief": {"style": "photorealiste"}, "script": {"characters": [], "places": [], "intent": {"climats": ["tempere"]}}}
     assert "oak" not in script.compose_prompt(d, script.new_scene(visual="An iceberg drifts at night")) and "oak" in script.compose_prompt(d, script.new_scene(visual="A village at dawn"))
+
+
+def test_paquebot_en_pleine_mer(monkeypatch):
+    base = {"trees": "none", "ground": "dark water", "walls": "", "climate": "continental_froid", "second": "polaire", "people": 0, "zip": False, "fittings": ""}
+    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: dict(base))
+    vide = lambda **k: {"defects": [], "fix": "", "subjects": [], **k}
+    r = vide()
+    controle._place(r, "", ["mer"], 0)
+    assert not r["defects"]
+    base["trees"] = "oak trees"
+    controle._place(r, "", ["mer"], 0)
+    assert r["defects"][0]["kind"] == "lieu"
+    rep = iter([3, 3, 3, 4, 0])                    # deux lectures fausses, puis une seule, puis illisible
+    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: {"number": next(rep)})
+    r = [vide(things=[{"what": "funnels", "number": 4}]) for _ in range(3)]
+    for x in r:
+        controle._count(x, ["a", "b", "c"])
+    assert [len(x["defects"]) for x in r] == [1, 0, 0] and "3 au lieu de 4" in r[0]["defects"][0]["detail"]

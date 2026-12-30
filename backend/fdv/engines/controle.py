@@ -143,7 +143,13 @@ def _place(r, view, climates, asked, check=None, period=""):
     from .script import I, S, _enum, _obj
     zones = [k for k in CLIMATES if k not in ("espace", "mer") or k in climates]      # sinon un village poussiéreux devient « espace »
     p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(zones), second=_enum(zones), people=I, zip={"type": "boolean"}, fittings=S), temperature=.1, check=check, images=[view])
-    if climates and "invisible" != p["climate"] and not {p["climate"], p["second"]} & set(climates):
+    if climates == ["mer"]:
+        # En pleine mer, le modèle répond par la température (« continental froid ») : seule la terre ferme est une erreur.
+        ashore = re.search(r"(?<!no )(?<!without )(?<!not )\b(?:trees?|oaks?|palms?|grass|bushes|forest|meadow|soil|sand)\b", f"{p['trees']} . {p['ground']}", re.I)
+        if ashore:
+            r["defects"].append({"kind": "lieu", "where": "", "detail": "de la terre ferme en pleine mer", "severity": 2})
+            r["fix"] = "open water all around, no land" + (". " + r["fix"] if r["fix"] else "")
+    elif climates and "invisible" != p["climate"] and not {p["climate"], p["second"]} & set(climates):
         r["defects"].append({"kind": "lieu", "where": "", "detail": f"paysage de type {p['climate']}", "severity": 2})
         r["fix"] = ". ".join(x for x in (CLIMATES[climates[0]].split(": ", 1)[-1], r["fix"].strip()) if x)
     old = bool(re.search(_OLD, period, re.I))
@@ -166,13 +172,30 @@ def _place(r, view, climates, asked, check=None, period=""):
     return p
 
 
+def _count(r, views, check=None):
+    """Objets que la demande chiffre (« four funnels ») : comptés à part, sans dire le nombre attendu. Les deux lectures doivent être fausses."""
+    from .script import I, S, _obj
+    for x in r.get("things", [])[:2]:
+        if not 2 <= x["number"] <= 8 or re.search(r"\b(?:people|persons?|m[ae]n|wom[ae]n|child\w*|crowd)\b", x["what"], re.I):
+            continue
+        seen = llm.ask_json("You describe pictures exactly.", f"Count the {x['what']} in this picture.\n\"list\": name each one from left to right with its position.\n\"number\": how many you listed. 0 if they are hidden or impossible to count.",
+                             _obj(list=S, number=I), temperature=.1, check=check, images=views[:1])["number"]
+        if seen in (0, x["number"]):
+            continue
+        again = llm.ask_json("You describe pictures exactly.", f"Picture 1 is the whole picture, the others are enlarged halves of the same picture. How many {x['what']} does picture 1 really show? Some may be partly hidden by another.\n\"why\": what you see. \"number\": the exact count.",
+                             _obj(why=S, number=I), temperature=.1, check=check, images=views)["number"]
+        if again not in (0, x["number"]):
+            r["defects"].append({"kind": "objet", "where": "", "detail": f"{x['what']} : {again} au lieu de {x['number']}", "severity": 3})
+            r["fix"] = f"exactly {x['number']} {x['what']}, all visible" + (". " + r["fix"] if r["fix"] else "")
+
+
 def _heads(r, halves, check=None):
     """Tête cachée par une hotte ou une poutre : invisible sur l'image entière, vue à chaque fois sur les moitiés agrandies."""
     from .script import I, S, _obj
     for v in halves:
         # Mots vérifiés sur 36 vraies images : demander « où sont les yeux » faisait écrire des coordonnées, et le bas d'une image verticale passait pour un corps sans tête.
         p = llm.ask_json("You describe pictures exactly.", """This is an enlarged part of a picture.
-"why": for each person whose shoulders are visible, say if the forehead and eyes are visible, seen from behind, cut by the edge of the picture, or covered by an object, and which one.
+"why": for each person large enough to see a face and whose shoulders are visible, say if the forehead and eyes are visible, seen from behind, cut by the edge of the picture, or covered by an object, and which one.
 "covered": number of persons whose forehead and eyes are covered by an OBJECT inside the picture. Seen from behind, in shadow, or cut by the edge of the picture = 0.""",
                          _obj(why=S, covered=I), temperature=.1, check=check, images=[v])
         if p.get("covered", 0) > 0:
@@ -214,7 +237,7 @@ def score(r, tech=(), photo=True, strict=False) -> float:
 
 def review_image(src, wanted, *, avoid=(), refs=(), climates=(), photo=True, check=None) -> dict:
     """Examine une image. wanted : ce qu'elle doit montrer. refs : portraits ou décor de référence. Renvoie {score, defects, fix, tech}."""
-    from .script import I
+    from .script import I, S, _arr, _obj
     tech, tiles = measure_image(src), []
     with tempfile.TemporaryDirectory() as t:
         views = [_shot(src, t, "all")]
@@ -227,16 +250,18 @@ def review_image(src, wanted, *, avoid=(), refs=(), climates=(), photo=True, che
         ask = (f"Picture 1 is the whole picture. Pictures 2 and 3 are enlarged halves of the SAME picture, to inspect details: they are not extra subjects.\n"
                + (f"The last {len(ref)} picture(s) are references: the same character or place must be recognisable in picture 1. Expression, angle, pose, light, framing and dirt normally change from one shot to the next. Report continuite only for another face shape, hair colour, beard, age or clothing.\n" if ref else "")
                + f"\nRequested picture:\n{wanted}\n" + (f"\nTypical mistakes for this topic: {'; '.join(avoid)}\n" if avoid else "") + "\n" + _GUIDE + '\n7. "asked": number of PEOPLE OR ANIMALS that the request states explicitly for the main group, 0 if it gives no exact number. Objects never count: one bowl = 0.')
-        r = _ask(ask, views + ref, check, {"asked": I})
+        ask += '\n8. "things": objects or parts of objects (never people or animals) for which the REQUEST gives an exact number of two or more, such as "four funnels". Empty list if none.'
+        r = _ask(ask, views + ref, check, {"asked": I, "things": _arr(_obj(what=S, number=I), hi=3)})
         if not photo:
             r["defects"] = [d for d in r["defects"] if d["kind"] not in PHOTO_ONLY]
         for d in [d for d in r["defects"] if d["kind"] in _NORMAL and d["severity"] >= 2 and "têtes sur un seul corps" not in d["detail"]][:3]:
             tiles = tiles or [_shot(src, t, f"q{k}", vf=f"crop=iw*0.55:ih*0.55:iw*{x}:ih*{y}") for k, (x, y) in enumerate(((0, 0), (.45, 0), (0, .45), (.45, .45)))]
             if not _confirm(views[:1] + tiles, f"{KINDS[d['kind']]} : {d['where']}, {d['detail']}", "Picture 1 is the whole picture, the others are its four enlarged corners.\n" + _NORMAL[d["kind"]], check):
                 d["severity"] = 1
-        if photo and r["subjects"]:
+        p = _place(r, views[0], climates, r.get("asked", 0), check, wanted.partition("Time and place:")[2])
+        if photo and p.get("people", 0) > 0:
             _heads(r, views[1:3], check)
-        _place(r, views[0], climates, r.get("asked", 0), check, wanted.partition("Time and place:")[2])
+        _count(r, views, check)
     return {"score": score(r, tech, photo, strict=True), "defects": r["defects"], "fix": r["fix"].strip()[:200], "tech": tech, "seen": r["seen"], "realism": r["realism"], "matches": r["matches"]}
 
 
