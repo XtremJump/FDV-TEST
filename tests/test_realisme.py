@@ -757,3 +757,13 @@ def test_etiquette_recopiee_jamais_lue():
     assert b("0. NARRATION: Huguette frotte la lentille.") == b("3. [plan 4] NARRATION : Huguette frotte la lentille.") == "Huguette frotte la lentille."
     assert b("12. [plan 5] Marc : Non.", "Marc") == b("Marc (en colère) : Non.", "Marc") == "Non."
     assert b("1912. Le navire part.") == "1912. Le navire part." and b("Il dit : non.") == "Il dit : non." and b("Marc : Non.") == "Marc : Non."
+
+
+def test_pas_de_chenes_en_haute_mer():
+    from fdv.engines import cinema
+    z = lambda v, look="": cinema.zones({"visual": v}, {"look": look}, ["tempere"])
+    assert z("A huge ocean liner steams through the night") == ["mer"] and z("Its bow sinks", "Open sea of the North Atlantic, calm water") == ["mer"]
+    assert z("Inside the grand first-class dining hall of a 1912 ocean liner") == [] and z("Water bursts inside the hull") == []
+    assert z("A lighthouse on a cliff above the sea") == ["mer", "tempere"] and z("A hut near oak trees", "Village by the sea") == ["tempere"] and z("Earth seen from orbit") == ["espace"]
+    d = {"brief": {"style": "photorealiste"}, "script": {"characters": [], "places": [], "intent": {"climats": ["tempere"]}}}
+    assert "oak" not in script.compose_prompt(d, script.new_scene(visual="An iceberg drifts at night")) and "oak" in script.compose_prompt(d, script.new_scene(visual="A village at dawn"))

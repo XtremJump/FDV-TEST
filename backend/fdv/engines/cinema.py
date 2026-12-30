@@ -22,7 +22,7 @@ NATURE = {"tempere": "temperate European landscape, oak and beech trees, damp gr
 
 
 _OUT = r"\b(outdoors?|outside|exterior|forests?|trees?|woods?land|meadows?|fields?|palisades?|villages?|streets?|hills?|mountains?|rivers?|sea|beach|sky|horizon|landscape|plains?|valley|courtyard)\b"
-_IN = r"\b(indoors?|interior|rooms?|kitchen|bedroom|corridor|hallway|cellar|cave|cabin interior|inside (?:a|an|the|of)\b.{0,40}?(?:hut|house|room|tent|cabin|building|workshop|cave|ship))\b"
+_IN = r"\b(indoors?|interior|rooms?|kitchen|bedroom|corridor|hallway|cellar|cave|(?:great|dining|entrance|banquet|town) hall|saloon|cabin interior|(?:ship's|first-class|third-class) cabin|inside (?:a|an|the|of)\b.{0,60}?(?:hut|house|hall|room|tent|cabin|building|workshop|cave|ship|liner|vessel|hull|submarine))\b"
 
 
 def indoors(s, place=None) -> bool:
@@ -32,6 +32,26 @@ def indoors(s, place=None) -> bool:
     if bool(out) != bool(inn):
         return bool(inn)
     return bool((place or {}).get("inside")) and not re.search(_OUT, place.get("look", ""), re.I)
+
+
+_SEA = r"\b(ocean|open sea|at sea|sea|ships?|liner|steamships?|lifeboats?|icebergs?|underwater|hull|seabed|ship's deck)\b"
+_SPACE = r"\b(outer space|spacecraft|spaceships?|space station|from orbit|in orbit|galax(?:y|ies)|nebula|lunar surface|surface of (?:mars|the moon))\b"
+_LAND = r"\b(forests?|trees?|woods?land|meadows?|fields?|villages?|hills?|mountains?|rivers?|lakes?|beach|shores?|coast|cliffs?|harbou?r|port|docks?|quay|island|valley|plains?|street)\b"
+
+
+def zones(s, place, climats) -> list:
+    """Climats admis pour ce plan. Sans ce tri, l'image d'un paquebot en haute mer recevait des chênes et de l'herbe."""
+    if indoors(s, place):
+        return []
+    for look in (s.get("visual", ""), (place or {}).get("look", "")):
+        if re.search(_SPACE, look, re.I):
+            return ["espace"]
+        land = re.search(_LAND, look, re.I)
+        if re.search(_SEA, look, re.I):
+            return ["mer", *climats] if land else ["mer"]
+        if land:
+            break
+    return list(climats)
 
 
 def direct(scenes, places=()):

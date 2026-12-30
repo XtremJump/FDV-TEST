@@ -193,7 +193,7 @@ def era(doc) -> str:
 def climates(doc, s) -> list:
     """Climats admis pour ce plan. Rien à vérifier en intérieur."""
     place = next((p for p in doc["script"].get("places", []) if p["id"] == s.get("place")), {})
-    return [] if cinema.indoors(s, place) else (doc["script"].get("intent") or {}).get("climats") or []
+    return cinema.zones(s, place, (doc["script"].get("intent") or {}).get("climats") or [])
 
 
 def avoid(doc):

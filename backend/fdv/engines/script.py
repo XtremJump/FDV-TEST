@@ -113,7 +113,7 @@ def compose_prompt(doc, sc) -> str:
     place = next((p for p in doc["script"].get("places", []) if p["id"] == sc.get("place")), None)
     zone = next(iter((doc["script"].get("intent") or {}).get("climats") or []), None)
     # Sans rappel du climat, le générateur dessine par défaut une savane autour d'une hutte.
-    nature = cinema.NATURE.get(zone, "") if not cinema.indoors(sc, place) else ""
+    nature = cinema.NATURE.get(next(iter(cinema.zones(sc, place, [zone] if zone else [])), ""), "")
     bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, place and "Location: " + _no_gear(_brief_look(place["look"]) if sc["shot"] in cinema.CLOSE else place["look"], False).strip().rstrip("."), nature,
             _no_gear(sc["light"]) or place and _no_gear(place.get("light", "")), _no_gear(doc["script"].get("look", "")), cinema.DEPTH.get(sc["shot"], "") if kind in REAL_STYLES else "",
             style, REAL if kind in REAL_STYLES else "", sc.get("fix", "").strip().rstrip(".")]
