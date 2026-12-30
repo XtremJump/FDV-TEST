@@ -307,6 +307,8 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         _hush(scenes)
     clear = not story or fiction.understood(system, story, scenes, chars, ctx, 0 if brief["type"] in ("musical", "film") else int(total * WORDS_PER_SECOND * .92))
     if story:
+        if brief["type"] not in ("musical", "film"):
+            fiction.condense(system, story, scenes, chars, int(total * WORDS_PER_SECOND * .95), ctx)
         fiction.close(story, scenes)
     _polish(brief, scenes, ctx)
     if factual:

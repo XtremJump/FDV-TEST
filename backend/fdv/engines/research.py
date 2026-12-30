@@ -63,12 +63,19 @@ def search(queries, *, per_query=2, total=5, budget=1700, check=None, full=False
                     check()
                 if len(out) >= total:
                     return out
+                if out:
+                    time.sleep(.3)        # sans pause, Wikipédia ferme la porte pour une minute
                 hits = _call(c, lang, action="query", list="search", srsearch=q, srlimit=per_query)["query"]["search"]
                 for h in hits:
                     if h["title"] in seen or len(out) >= total:
                         continue
                     seen.add(h["title"])
-                    pg = _call(c, lang, action="query", prop="extracts|info", explaintext=1, inprop="url", redirects=1, titles=h["title"])["query"]["pages"][0]
+                    try:
+                        pg = _call(c, lang, action="query", prop="extracts|info", explaintext=1, inprop="url", redirects=1, titles=h["title"])["query"]["pages"][0]
+                    except httpx.HTTPStatusError:
+                        if out:
+                            return out        # une page refusée ne fait pas perdre celles déjà lues
+                        raise
                     pars = [p.strip() for p in pg.get("extract", "").split("\n") if len(p.strip()) > 80 and not p.startswith("=")]
                     if not pars or is_fiction(pars[0], " ".join(queries), h["title"]):
                         continue

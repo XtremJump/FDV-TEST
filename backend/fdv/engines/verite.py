@@ -1,5 +1,6 @@
 """Mode « Histoire vraie » : on cherche d'abord, on n'écrit que ce que les sources disent, et chaque phrase doit montrer sa preuve.
 Le modèle propose une citation ; le logiciel vérifie lui-même qu'elle existe dans la source, puis un second jugement, sans contexte, dit si elle suffit."""
+import functools
 import re
 from datetime import date
 
@@ -49,8 +50,9 @@ Si la demande montre un lieu ou un moment de la vie (« un matin dans un village
 « domaine » : « science » si le sujet relève des sciences ou de la médecine, sinon « histoire », « actualite » ou « autre ».
 « recent » : vrai seulement si le sujet s'est passé ces trois derniers mois, ou si la demande veut les dernières nouvelles.
 « sujet » : le nom que le spectateur doit entendre dès le début (« Titanic », « Gaulois »), 1 à 3 mots. « annee » : l'année ou l'époque de l'événement en chiffres, vide si tu n'es pas sûr.
+« cadre » : si la vidéo se passe dans un lieu ou un milieu de vie (village, navire, atelier, tranchée), 1 à 3 titres d'articles d'encyclopédie qui décrivent ce lieu et la vie qu'on y menait À CETTE ÉPOQUE (« Oppidum », « Artisanat celtique »). Liste vide sinon.
 « ouvert » : vrai si la demande veut une actualité sans dire laquelle (« une actu du jour », « une découverte récente »), faux si elle nomme un événement, une personne, un lieu ou un objet précis.""",
-                     _obj(fr=_arr(S, 1, 4), en=_arr(S, 1, 2), mots=_arr(S, 1, 8), domaine=_enum(["science", "histoire", "actualite", "autre"]), recent={"type": "boolean"}, ouvert={"type": "boolean"}, sujet=S, annee=S), temperature=.2, check=ctx.check)
+                     _obj(fr=_arr(S, 1, 4), en=_arr(S, 1, 2), mots=_arr(S, 1, 8), domaine=_enum(["science", "histoire", "actualite", "autre"]), recent={"type": "boolean"}, ouvert={"type": "boolean"}, sujet=S, annee=S, cadre=_arr(S, hi=3)), temperature=.2, check=ctx.check)
     r = {**r, **{k: [x.strip() for x in r[k] if x.strip()] for k in ("fr", "en", "mots")}}
     r["recent"] = r["recent"] or r["domaine"] == "actualite" or brief["type"] == "actualite"
     if brief["type"] == "documentaire-science":
@@ -159,14 +161,19 @@ def near(sources, rows, budget=14_000) -> list[dict]:
 
 
 def select(brief, got, ctx, most=6) -> list[dict]:
+    """Les sources utiles, au moins deux si elles existent, dont une sur le lieu et la vie quand la vidéo s'y passe."""
     from .script import I, _arr, _obj
     if len(got) < 2:
         return got
     r = llm.ask_json("Tu tries des sources. Tu gardes seulement celles qui parlent vraiment du sujet demandé.",
                      f"Sujet : « {brief['prompt']} »\n\n" + "\n".join(f"{k}. {s['title']} ({s['site']}{', ' + s['date'] if s['date'] else ''}) : {s['text'][:260]}" for k, s in enumerate(got))
-                     + f"\n\nDonne les numéros des sources utiles, de la plus utile à la moins utile, {most} au plus. Écarte les homonymes, les sujets voisins, et les pages sur une œuvre de fiction (film, roman, bande dessinée) sauf si le sujet est cette œuvre.", _obj(keep=_arr(I, hi=most)), temperature=0, check=ctx.check)
+                     + f"\n\nDonne les numéros des sources utiles, de la plus utile à la moins utile, {most} au plus. Regarde la période de chaque page : écarte celle qui porte surtout sur une autre période que la vidéo, même voisine (la Gaule romaine, pour un village d'avant la conquête). Garde au moins une page qui décrit le lieu et la vie montrés, s'il y en a une. Deux pages valent mieux qu'une. Écarte les homonymes, les sujets voisins, et les pages sur une œuvre de fiction (film, roman, bande dessinée) sauf si le sujet est cette œuvre.", _obj(keep=_arr(I, hi=most)), temperature=0, check=ctx.check)
     ids = list(dict.fromkeys(k for k in r["keep"] if 0 <= k < len(got)))
     ids = [k for k, s in enumerate(got) if s["kind"] == "lien" and k not in ids] + ids     # un lien donné par l'utilisateur est toujours gardé
+    name = _flat(brief.get("_subject", ""))
+    ids += [k for k, s in enumerate(got) if name and k not in ids and name in _flat(s["title"]).split(" ")][:1]      # la page qui porte le nom du sujet
+    if ids and not any(got[k].get("frame") for k in ids):        # le lieu montré ne doit pas être inventé, faute de source
+        ids[1:1] = [k for k, s in enumerate(got) if s.get("frame")][:1]
     return [got[k] for k in ids[:most]]
 
 
@@ -177,7 +184,7 @@ def text(sources) -> str:
 # --- faits ---
 def facts(brief, sources, ctx) -> list[dict]:
     """Relevé des faits avant l'écriture, chacun avec sa citation contrôlée. Le scénariste ne voit que cela : il ne peut pas broder sur une page entière."""
-    from .script import S, _arr, _obj
+    from .script import I, S, _arr, _obj
     out = []
     jobs = [(s, t) for s in sources for t in chunks(s["text"])]
     for n, (s, page) in enumerate(jobs):
@@ -188,14 +195,55 @@ Source : {s['title']} ({', '.join(x for x in (s.get('site'), s.get('date')) if x
 {page}
 
 Relève 4 à 12 faits utiles au récit : ce qui arrive et dans quel ordre, gestes et paroles des gens, dates, heures, lieux, chiffres, causes, conséquences, détails concrets et étonnants. Relève aussi les conditions visibles si la source les dit : temps, lune, lumière, mer, matières, vêtements, objets. Un seul fait par ligne. Laisse les films, les livres et les hommages, sauf si la vidéo porte dessus.
-« fait » : en français, avec tes mots, compréhensible seul. Garde la prudence de la source : ce qui « pourrait », « serait » ou « est estimé » ne devient jamais une certitude. « citation » : le passage exact de la source qui l'établit, recopié mot pour mot, 5 à 40 mots.""",
-                         _obj(faits=_arr(_obj(fait=S, citation=S), 0, 12)), temperature=.2, check=ctx.check)
+« fait » : en français, avec tes mots, compréhensible seul. Garde la prudence de la source : ce qui « pourrait », « serait » ou « est estimé » ne devient jamais une certitude. Un fait ne réunit jamais deux événements qui n'arrivent pas au même moment. Écarte ce qui concerne une autre période que celle de la vidéo, sauf une cause ou une conséquence directe.
+« quand » : la date, l'heure ou l'époque de ce fait selon la source, avec ses chiffres (« 14 avril 1912, 23 h 40 », « avant la conquête romaine ») ; vide si la source ne la donne pas.
+« force » : 3 pour ce qu'un spectateur n'oubliera pas (chiffre qui choque, contraste, moment décisif, geste humain), 2 pour une étape nécessaire du récit, 1 pour un détail.
+« citation » : un passage de la source d'un seul tenant, recopié mot pour mot, sans « [...] » ni coupure, 5 à 40 mots.""",
+                         _obj(faits=_arr(_obj(fait=S, quand=S, force=I, citation=S), 0, 12)), temperature=.2, check=ctx.check)
         for f in r["faits"]:
+            f["citation"] = solid(f["citation"])
             if quoted(f["citation"], s["text"]) and not any(_flat(f["citation"]) == _flat(o["quote"]) for o in out):
-                out.append({"id": f"F{len(out) + 1}", "text": f["fait"].strip(), "quote": f["citation"].strip(" «»\""), "source": s["id"]})
+                out.append({"id": f"F{len(out) + 1}", "text": f["fait"].strip(), "quote": f["citation"].strip(" «»\""), "source": s["id"], "when": dated(f.get("quand", ""), page), "force": max(1, min(3, f.get("force") or 1))})
     if not out:
         raise UserError("Aucun fait précis n'a pu être relevé dans les sources, donc rien n'a été écrit. Précise le sujet, ou colle un ou deux liens d'articles.")
     return out
+
+
+def solid(quote) -> str:
+    """Deux passages collés par « [...] » peuvent faire dire à une source ce qu'elle ne dit pas : seul le plus long est gardé."""
+    return max(re.split(r"\s*(?:\[\s*(?:\.{3}|…)\s*\]|\(\s*(?:\.{3}|…)\s*\)|…|\.{3})\s*", quote), key=len)
+
+
+def dated(when, page) -> str:
+    """La date d'un fait, si tous ses chiffres sont vraiment dans la page."""
+    seen = set(re.findall(r"\d+", page))
+    return when.strip(" .") if all(n in seen for n in re.findall(r"\d+", when)) else ""
+
+
+def _line(f) -> str:
+    return f["text"] + (f" [quand : {f['when']}]" if f.get("when") else "")
+
+
+@functools.cache
+def _spelled() -> dict:
+    from num2words import num2words
+    return {num2words(n, lang="fr"): n for n in range(20, 2101)}
+
+
+def digits(text) -> str:
+    """« cinquante-deux » devient « 52 » : un nombre écrit en lettres se contrôle comme les autres."""
+    ws, out, k = re.findall(r"\w+(?:-\w+)*|\W+", text), [], 0
+    while k < len(ws):
+        for n in (11, 9, 7, 5, 3, 1):
+            t = "".join(ws[k:k + n]).lower()
+            if t in _spelled():
+                out.append(str(_spelled()[t]))
+                k += n
+                break
+        else:
+            out.append(ws[k])
+            k += 1
+    return "".join(out)
 
 
 def chunks(text, size=8500) -> list[str]:
@@ -214,17 +262,17 @@ def reserve(found, plans, most=32) -> list[dict]:
     """Ce que gardent les étapes suivantes : les faits choisis, ceux qui décrivent les lieux, puis les autres."""
     first = [f for p in plans for f in p["faits"]]
     rest = [f for f in found if f not in first]
-    keep = (first + sorted(rest, key=lambda f: not _SEEN.search(f["text"])))[:max(most, len(first))]
+    keep = (first + sorted(rest, key=lambda f: (f.get("force", 1) < 3, not _SEEN.search(f["text"]))))[:max(most, len(first))]
     return [f for f in found if f in keep]
 
 
 def sheet(found, sources) -> str:
     names = {s["id"]: ", ".join(x for x in (s["title"], s.get("site"), s.get("date")) if x) for s in sources}
-    return "\n".join(f"[{k}] {n}\n" + "\n".join(f"  - {f['text']} (« {f['quote']} »)" for f in found if f["source"] == k) for k, n in names.items() if any(f["source"] == k for f in found))
+    return "\n".join(f"[{k}] {n}\n" + "\n".join(f"  - {_line(f)} (« {f['quote']} »)" for f in found if f["source"] == k) for k, n in names.items() if any(f["source"] == k for f in found))
 
 
 def numbered(found) -> str:
-    return "\n".join(f"{f['id']}. {f['text']} (« {f['quote']} »)" for f in found)
+    return "\n".join(f"{f['id']}. {_line(f)} (« {f['quote']} »)" for f in found)
 
 
 # --- preuves ---
@@ -240,7 +288,10 @@ def quoted(quote, source) -> bool:
     if f" {' '.join(q)} " in s:
         return True
     grams = [" ".join(q[i:i + 4]) for i in range(len(q) - 3)]
-    return len(grams) > 3 and sum(f" {g} " in s for g in grams) / len(grams) >= .8
+    at = [s.find(f" {g} ") for g in grams]
+    hits = [p for p in at if p >= 0]
+    # d'un seul tenant : les morceaux retrouvés doivent se suivre dans la page
+    return len(grams) > 3 and len(hits) / len(grams) >= .8 and max(hits) - min(hits) <= 1.5 * len(" ".join(q)) + 40
 
 
 _AGES = {w: k + 1 for k, w in enumerate("premier deuxieme troisieme quatrieme cinquieme sixieme septieme huitieme neuvieme dixieme onzieme douzieme treizieme quatorzieme quinzieme seizieme dix-septieme "
@@ -293,9 +344,9 @@ def _judge(pairs, by, ctx) -> list[dict]:
     """Second avis : la citation permet-elle d'affirmer la phrase entière ? Il connaît le titre de la page, pour savoir de qui parle « il » ou « le navire »."""
     from .script import S, _arr, _enum, _obj
     r = llm.ask_json("Tu es vérificateur de faits, strict et littéral. Tu juges uniquement d'après la citation fournie, jamais d'après tes connaissances.",
-                     "\n\n".join(f"{k}. PHRASE : {t}\nCITATION : " + " / ".join(f"« {p['quote']} » (page « {by[p['source']]['title']} »)" for p in proof) for k, (t, proof) in enumerate(pairs)) + f"""
+                     "\n\n".join(f"{k}. PHRASE : {t}\nCITATION : " + " / ".join(f"« {p['quote']} » (page « {by[p['source']]['title']} »{', date du fait : ' + p['when'] if p.get('when') else ''})" for p in proof) for k, (t, proof) in enumerate(pairs)) + f"""
 
-Pour chacune des {len(pairs)} phrases, dans l'ordre : « oui » si la citation établit tout ce que la phrase affirme, nuances comprises (« moins de », « presque », « peut-être ») (une reformulation ou une traduction fidèle convient, un arrondi annoncé aussi). Dans la citation, « il », « le navire » ou « ce dernier » désignent le sujet de la page ; un titre ou un sigle du même sujet (« RMS ») n'est pas un élément manquant, « non » si un élément n'y est pas.
+Pour chacune des {len(pairs)} phrases, dans l'ordre : « oui » si la citation établit tout ce que la phrase affirme, nuances comprises (« moins de », « presque », « peut-être ») (une reformulation ou une traduction fidèle convient, un arrondi annoncé aussi). Un fait placé à un autre moment, dans un autre ordre ou à une autre époque que la citation : « non ». Dans la citation, « il », « le navire » ou « ce dernier » désignent le sujet de la page ; un titre ou un sigle du même sujet (« RMS ») n'est pas un élément manquant, « non » si un élément n'y est pas.
 « manque » : l'élément absent de la citation, vide si « oui ».""", _obj(avis=_arr(_obj(ok=_enum(["oui", "non"]), manque=S), len(pairs), len(pairs))), temperature=0, check=ctx.check)
     return r["avis"]
 
@@ -336,7 +387,7 @@ def _ask(rows, src, ctx, story="", found=None):
 Pour chaque phrase :
 « statut » : « prouve » si les sources disent tout ce qu'elle affirme ; « sans_fait » si elle n'affirme rien de vérifiable (question, transition, pure image) ; « non_prouve » sinon.
 {"« preuves » : si « prouve », les numéros des un à trois faits (« F4 ») qui, ensemble, disent tout ce qu'elle affirme." if found else "« preuves » : si « prouve », une ou deux citations recopiées mot pour mot depuis la source, dans la langue d'origine, avec l'identifiant de la source."}
-Une phrase qui affirme ce que la source dit au conditionnel est « non_prouve ».
+Une phrase qui affirme ce que la source dit au conditionnel est « non_prouve ». Une phrase qui donne à un fait la date, l'heure ou l'époque d'un autre l'est aussi, même si les deux faits sont vrais.
 « correction » : si « non_prouve », la phrase réécrite en français pour ne garder que ce que les sources disent, naturelle à l'oral, de longueur proche, sans répéter un fait déjà dit dans une autre phrase ; vide si rien n'est récupérable.""",
                         _obj(verdicts=_arr(_obj(index=I, statut=_enum(["prouve", "sans_fait", "non_prouve"]), preuves=_arr(S, hi=3) if found else _arr(_obj(source=S, quote=S), hi=2), correction=S), len(rows), len(rows))), temperature=.1, check=ctx.check)["verdicts"]
 
@@ -365,7 +416,7 @@ def verify(rows, sources, ctx, found=None, story="") -> list[dict]:
             continue
         if found:      # la citation du fait a déjà été contrôlée : rien à recopier, donc rien à perdre
             ids = [m[0] for m in (re.search(r"F\d+", p) for p in v["preuves"]) if m]
-            proof = [{"source": f["source"], "quote": f["quote"]} for f in (facts_by[i] for i in dict.fromkeys(ids) if i in facts_by)]
+            proof = [{"source": f["source"], "quote": f["quote"], **({"when": f["when"]} if f.get("when") else {})} for f in (facts_by[i] for i in dict.fromkeys(ids) if i in facts_by)]
         else:
             proof = [{"source": p["source"].strip("[] "), "quote": p["quote"].strip(" «»\"")} for p in v["preuves"]]
         proof = [p for p in proof if p["source"] in by and quoted(p["quote"], by[p["source"]]["text"])]
@@ -375,8 +426,10 @@ def verify(rows, sources, ctx, found=None, story="") -> list[dict]:
             o.update(why="La source dit « moins de » ou « plus de ».", fix=fixed)
         elif overstated(rows[k], proof):
             o.update(why="La source reste prudente (conditionnel), la phrase affirme.", fix=o["fix"] if conditional(o["fix"]) or _CAREFUL.search(o["fix"]) else careful(rows[k], proof, ctx))
-        elif v["statut"] == "prouve" and proof and not unsupported_numbers(rows[k], [by[p["source"]] for p in proof]):
+        elif v["statut"] == "prouve" and proof and not (off := unsupported_numbers(digits(rows[k]), [{"text": p["quote"] + " " + p.get("when", "")} for p in proof] if found else [by[p["source"]] for p in proof])):
             o["proofs"] = proof
+        elif v["statut"] == "prouve" and proof:
+            o["why"] = "Date, heure ou chiffre qui n'est pas celui de ce fait : " + " ".join(off)
     todo = [k for k, o in enumerate(out) if o["proofs"]]
     if todo:
         for k, a in zip(todo, _judge([(rows[k], out[k]["proofs"]) for k in todo], by, ctx)):
@@ -449,10 +502,11 @@ def outline(system, brief, found, count, ctx, frame="") -> list[dict]:
 {frame}
 
 Faits prouvés :
-{chr(10).join(f"{f['id']}. {f['text']}" for f in found)}
+{chr(10).join(f"{f['id']}. {_line(f)}{' ★' if f.get('force') == 3 else ''}" for f in found)}
 
 Choisis de quoi raconter une histoire en {count} plans, comme un grand documentaire :
 - Le premier ou le deuxième plan dit de quoi l'on parle, par son nom, et quand.
+- Les faits marqués ★ passent avant les autres : ce sont eux que l'on retient. Un contraste entre deux chiffres vaut mieux qu'une description. Un moment décisif est donné avec son heure ou sa date.
 - Ensuite, l'événement lui-même, dans l'ordre exact où les choses sont arrivées : ses moments forts, ce que font les gens. Une phrase ne parle jamais d'un moment d'avant celui du plan précédent.
 - Le dernier plan donne une conséquence forte.
 - Si la demande fixe un lieu ou un moment (« la veille », « à l'aube », « dans un village »), le récit y reste : au moins la moitié des plans s'y passent, avec les faits sur la vie, les maisons, les vêtements et les gestes de ce lieu. Le contexte général tient en un ou deux plans.
@@ -469,7 +523,7 @@ Pour chaque plan : « faits », les numéros d'un ou deux faits, chacun utilisé
 
 def beats(plans) -> str:
     """Le déroulé, tel qu'il est donné au scénariste."""
-    return "\n".join(f"Plan {k + 1} : " + " ".join(f"{f['text']} [{f['source']}]" for f in p["faits"]) + (f" À l'image : {p['image']}" if p["image"] else "") for k, p in enumerate(plans))
+    return "\n".join(f"Plan {k + 1} : " + " ".join(f"{_line(f)} [{f['source']}]" for f in p["faits"]) + (f" À l'image : {p['image']}" if p["image"] else "") for k, p in enumerate(plans))
 
 
 def opening(system, scenes, sources, found, brief, ctx):
