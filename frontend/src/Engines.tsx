@@ -7,7 +7,8 @@ import { Dialog } from './ui'
 type Comp = { id: string; name: string; role: string; license: string; size: number; essential: boolean; installed: boolean }
 type Pack = Comp & { group: string; commercial: string; vram: string; note: string; page: string; missing: number }
 type Bench = { voix: string; date: string; appareil: string; carte: string | null; erreurs: number; identite_min: number; rtf: number; vram_mb: number | null; lecture: string; valide: boolean; seuils: string; textes: { texte: string; erreurs: number; entendu: string; fichier: string }[] }
-type State = { components: Comp[]; packs: Pack[]; models_dir: string; bench: Record<string, Bench>; voice_engines: { id: string; name: string; ok: boolean; why: string }[] }
+type State = { components: Comp[]; packs: Pack[]; models_dir: string; bench: Record<string, Bench>; tasks: Task[]; card: { name: string; vram_total: number; remote: boolean } | null; voice_engines: { id: string; name: string; ok: boolean; why: string }[] }
+type Task = { id: string; name: string; setting: string; chosen: string; used: string | null; auto: boolean; engines: { id: string; value: string; name: string; note: string; ok: boolean; why: string; fits: boolean; too_big: string; where: string }[] }
 type Gen = { id: number; title: string | null; kind: string; engine: string; seconds: number; vram_mb: number | null; created: number }
 
 export default function Engines() {
@@ -34,6 +35,14 @@ export default function Engines() {
     {status && <Gauges h={status.hardware} />}
     {todo.length > 0 && <div className="setup"><div><b>Il manque {todo.length} éléments essentiels</b><p>Environ {size(need)} à télécharger. Tout est gratuit, et le téléchargement reprend s'il est coupé.</p></div>
       <button className="primary large" disabled={pending} onClick={all}>{pending ? 'Installation en cours' : 'Tout installer'}</button></div>}
+    <h2 className="sec">Quel moteur pour quelle tâche</h2>
+    <p className="dim">{s.card ? `Images et vidéos calculées par ${s.card.remote ? 'la carte louée' : 'ta carte'} : ${s.card.name}, ${Math.round(s.card.vram_total / 1024)} Go.` : 'Aucune carte graphique utilisable pour le moment.'}</p>
+    <div className="tasks">{s.tasks.map(t => { const now = t.engines.find(e => e.id === t.used), want = t.engines.find(e => e.value === t.chosen) ?? t.engines[0]
+      return <div key={t.id} className="task"><b>{t.name}</b>
+        {t.setting ? <select aria-label={`Moteur : ${t.name}`} value={t.chosen} onChange={e => go('/api/settings', 'PUT', { [t.setting]: e.target.value })}>{t.auto && <option value="auto">Le meilleur disponible</option>}
+          {t.engines.map(e => <option key={e.id} value={e.value} disabled={!e.fits}>{e.name}{e.fits ? e.ok ? '' : ' (pas installé)' : ' (carte trop petite)'}</option>)}</select> : <span>{want.name}</span>}
+        <span className={`tag ${now ? 'ok' : 'wait'}`}>{now ? 'Prêt' : 'Indisponible'}</span>
+        <small className="dim">{now ? `${now.name}, sur ${now.where}` : want.why}</small></div> })}</div>
     <h2 className="sec">Logiciels</h2>
     <div className="list">{s.components.map(c => <Row key={c.id} c={c} job={job('install', 'component', c.id)} start={() => go(`/api/install/${c.id}`)} verb="Installer" />)}</div>
     {[...new Set(s.packs.map(x => x.group))].map(g => <section key={g}><h2 className="sec">{g}</h2>

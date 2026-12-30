@@ -46,6 +46,30 @@ EMOTIONS = {
 }
 
 
+# Phrases lues une fois pour fixer le ton d'une voix. Ensuite chaque phrase copie cet enregistrement avec sa transcription :
+# l'émotion vient du son, et plus d'une consigne en anglais qui abîmait la prononciation du français.
+TONE_TEXT = {
+    "chaleureux": "Entrez, installez-vous. Ce soir, je vais vous raconter une belle histoire, et elle est vraie.",
+    "enthousiaste": "Regardez bien, c'est maintenant que tout commence ! Personne n'avait encore vu une chose pareille.",
+    "grave": "Ce jour-là, plus rien ne fut comme avant. Des familles entières ont tout perdu, en une seule nuit.",
+    "triste": "Il est resté longtemps devant la porte. Il savait bien que personne ne viendrait plus l'ouvrir.",
+    "tendu": "Il ne reste que quelques secondes. Le bruit se rapproche, et la porte ne tiendra plus longtemps.",
+    "mysterieux": "Personne n'a jamais su ce qui s'est passé cette nuit-là. Pourtant, quelqu'un a laissé une trace.",
+    "emerveille": "Levez les yeux. Au-dessus de nous, des milliers d'étoiles brillent depuis la nuit des temps.",
+    "colere": "Vous le saviez depuis le début, et vous n'avez rien dit ! Comment avez-vous pu les laisser partir ?",
+    "peur": "Écoute, il y a quelqu'un en bas. Ne bouge pas, ne fais aucun bruit, il monte l'escalier.",
+    "ironique": "Quelle merveilleuse idée, vraiment. Construire un château de sable juste avant la marée haute.",
+    "chuchote": "Approche, doucement. Il ne faut surtout pas les réveiller, ils viennent à peine de s'endormir.",
+}
+# Manière de dire selon le genre. pause : longueur des silences ; ton : celui du narrateur quand le plan n'en demande pas.
+DELIVERY = {"mystere": (1.45, "mysterieux"), "horreur": (1.5, "mysterieux"), "espace": (1.3, "neutre"), "actualite": (.8, "neutre"), "tiktok": (.6, "enthousiaste"),
+            "publicite": (.8, "enthousiaste"), "humour": (.9, "enthousiaste"), "histoire": (1.15, "chaleureux"), "documentaire-animalier": (1.2, "neutre")}
+
+
+def delivery(kind) -> tuple[float, str]:
+    return DELIVERY.get(kind, (1.0, "neutre"))
+
+
 def _dir(vid):
     if not re.fullmatch(r"[a-z0-9-]{1,40}", vid or ""):
         raise UserError("Identifiant de voix incorrect.")
@@ -85,6 +109,10 @@ def listing():
 
 def ref_path(vid):
     return _dir(vid) / "reference.wav"
+
+
+def tone_path(vid, emotion):
+    return _dir(vid) / f"ton-{emotion}.wav"
 
 
 def candidate(vid, n):
@@ -128,6 +156,8 @@ def choose(vid, n):
     if not c.exists():
         raise UserError("Cet essai n'existe plus.")
     shutil.copyfile(c, ref_path(vid))
+    for f in _dir(vid).glob("ton-*"):
+        f.unlink()                       # les tons imitaient l'ancien timbre
     write(vid, chosen=int(n), version=time.time())
 
 

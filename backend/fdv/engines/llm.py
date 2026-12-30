@@ -64,15 +64,20 @@ def release():
         pass
 
 
-def ask_json(system: str, user: str, schema: dict, *, temperature=.7, check=None) -> dict:
-    """Réponse JSON conforme au schéma. Deux nouvelles tentatives si le modèle produit un JSON coupé."""
+def ask_json(system: str, user: str, schema: dict, *, temperature=.7, check=None, images=(), limit=6000, silent=None) -> dict:
+    """Réponse JSON conforme au schéma. limit : jetons de réponse au plus. silent : ce qui est rendu si la réponse est coupée, au lieu de recommencer. images : vues JPEG en base64, pour un modèle qui voit. Deux nouvelles tentatives si le modèle produit un JSON coupé."""
     from .. import gpu
     ok, why = available()
     if not ok:
         raise UserError(why)
     gpu.use("llm")
     s = _s()
-    msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    ask = {"role": "user", "content": user}
+    if images and s["llm_provider"] == "ollama":
+        ask["images"] = list(images)
+    elif images:
+        ask["content"] = [{"type": "text", "text": user}] + [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b}} for b in images]
+    msgs = [{"role": "system", "content": system}, ask]
     err = None
     for attempt in range(3):
         text = ""
@@ -80,10 +85,10 @@ def ask_json(system: str, user: str, schema: dict, *, temperature=.7, check=None
             if s["llm_provider"] == "ollama":
                 url = s["llm_url"] + "/api/chat"
                 body = {"model": s["llm_model"], "messages": msgs, "format": schema, "stream": True, "think": False,
-                        "keep_alive": "10m", "options": {"temperature": temperature, "num_ctx": 12288, "num_predict": 6000}}
+                        "keep_alive": "10m", "options": {"temperature": temperature, "num_ctx": 12288, "num_predict": limit}}
             else:
                 url = s["llm_url"].rstrip("/") + "/v1/chat/completions"
-                body = {"model": s["llm_model"], "messages": msgs, "temperature": temperature, "stream": True, "max_tokens": 6000,
+                body = {"model": s["llm_model"], "messages": msgs, "temperature": temperature, "stream": True, "max_tokens": limit,
                         "response_format": {"type": "json_schema", "json_schema": {"name": "reponse", "strict": True, "schema": schema}}}
             with httpx.stream("POST", url, json=body, timeout=httpx.Timeout(600, connect=10)) as r:
                 if r.status_code >= 400:
@@ -92,7 +97,7 @@ def ask_json(system: str, user: str, schema: dict, *, temperature=.7, check=None
                     if check:
                         check()
                     line = line.removeprefix("data: ").strip()
-                    if not line or line == "[DONE]":
+                    if not line or line == "[DONE]" or line.startswith(":"):      # « : » = simple signe de vie du serveur
                         continue
                     d = json.loads(line)
                     if s["llm_provider"] == "ollama":
@@ -104,6 +109,8 @@ def ask_json(system: str, user: str, schema: dict, *, temperature=.7, check=None
             m = re.search(r"\{.*\}", text, re.S)
             return json.loads(m.group(0) if m else text)
         except ValueError as e:
+            if silent is not None:
+                return dict(silent)
             err = e
             temperature = max(.2, temperature - .25)
         except httpx.HTTPError as e:

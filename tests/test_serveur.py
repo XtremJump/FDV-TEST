@@ -42,6 +42,7 @@ def test_edition_d_un_projet(api):
     assert [s["id"] for s in api.patch(f"/api/projects/{p}", json={"order": ids[::-1]}).json()["doc"]["scenes"]] == ids[::-1]
     assert api.patch(f"/api/projects/{p}", json={"order": ids[:1]}).status_code == 400
     assert api.patch(f"/api/projects/{p}/scenes/{ids[0]}", json={"inconnu": 1}).status_code == 400
+    assert api.patch(f"/api/projects/{p}/scenes/{ids[0]}", json={"ambience": "foret"}).status_code == 400
     assert api.patch(f"/api/projects/{p}/scenes/{ids[0]}", json={"clip_speed": 99}).json()["doc"]["scenes"][-1]["clip_speed"] == 4
     assert len(api.delete(f"/api/projects/{p}/scenes/{ids[1]}").json()["doc"]["scenes"]) == 2
 

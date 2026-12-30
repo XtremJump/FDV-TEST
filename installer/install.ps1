@@ -27,8 +27,8 @@ if (-not $Donnees) {
     else {
         $Donnees = Join-Path $env:LOCALAPPDATA 'FDVStudio'
         $systeme = [IO.DriveInfo]::new($env:LOCALAPPDATA.Substring(0, 1))
-        if (-not (Test-Path $Donnees) -and $systeme.AvailableFreeSpace -lt 130GB) {
-            $grand = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -eq 'Fixed' -and $_.AvailableFreeSpace -ge 130GB } | Sort-Object AvailableFreeSpace -Descending | Select-Object -First 1
+        if (-not (Test-Path $Donnees) -and $systeme.AvailableFreeSpace -lt 145GB) {
+            $grand = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -eq 'Fixed' -and $_.AvailableFreeSpace -ge 145GB } | Sort-Object AvailableFreeSpace -Descending | Select-Object -First 1
             if ($grand) { $Donnees = Join-Path $grand.Name 'FDVStudio' }
         }
     }
@@ -44,7 +44,7 @@ try {
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'Windows 64 bits est nécessaire.' }
     $libre = (Get-PSDrive ((Resolve-Path $donnees).Path.Substring(0, 1))).Free / 1GB
     if ($libre -lt 4) { throw "Il faut au moins 4 Go libres pour le logiciel (il reste $([int]$libre) Go)." }
-    if ($libre -lt 130) { Write-Host "Il reste $([int]$libre) Go. Les modèles IA essentiels en demandent environ 100." }
+    if ($libre -lt 145) { Write-Host "Il reste $([int]$libre) Go. Les modèles IA essentiels en demandent environ 115." }
     $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
     if ($smi) { & $smi.Source --query-gpu=name,memory.total,driver_version --format=csv,noheader } else { Write-Host 'Aucune carte NVIDIA détectée : les images et vidéos IA ne pourront pas être générées.' }
 
@@ -52,7 +52,10 @@ try {
     $uv = Join-Path $bin 'uv.exe'
     if (-not (Test-Path $uv)) {
         $zip = Join-Path $env:TEMP 'fdv-uv.zip'; $tmp = Join-Path $env:TEMP 'fdv-uv'
-        Invoke-WebRequest "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip -UseBasicParsing
+        for ($essai = 1; ; $essai++) {
+            try { Invoke-WebRequest "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip -UseBasicParsing; break }
+            catch { if ($essai -ge 5) { throw }; Start-Sleep -Seconds (4 * $essai) }   # panne passagère du serveur
+        }
         New-Item -ItemType Directory -Force $tmp | Out-Null
         Lancer "$env:SystemRoot\System32\tar.exe" -xf $zip -C $tmp
         Copy-Item (Get-ChildItem $tmp -Recurse -Filter uv.exe | Select-Object -First 1).FullName $uv

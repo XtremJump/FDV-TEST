@@ -38,6 +38,10 @@ DEFAULTS = {
     "llm_model": "gemma4:12b",
     "comfy_url": "",             # vide = ComfyUI géré par le logiciel
     "comfy_args": "",
+    "comfy_token": "",           # mot de passe de la machine louée, jamais renvoyé à l'interface
+    "remote": False,             # True : images, vidéos et sons calculés sur la machine indiquée par comfy_url
+    "vision_check": True,        # contrôle des images et des plans par le modèle local
+    "voice_engine": "auto",      # auto | voxcpm2 | qwen3 | legeres
     "video_engine": "wan22_14b",
     "image_engine": "z_image",
     "voice_check": True,         # relecture automatique de la voix par Whisper
