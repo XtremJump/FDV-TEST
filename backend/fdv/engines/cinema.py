@@ -1,5 +1,7 @@
 """Mise en scène : règles de cadrage, de profondeur de champ et de mouvement appliquées après l'écriture.
 Le modèle propose, ces règles corrigent : pas de raccord répété, pas de mouvement impossible, pas d'agitation inutile."""
+import re
+
 WIDE, CLOSE = {"plan_large", "aerien", "plongee"}, {"gros_plan", "tres_gros_plan", "epaule"}
 # Rendu optique attendu, sans jamais nommer de matériel : le générateur d'images le dessinerait.
 DEPTH = {"plan_large": "deep focus from foreground to horizon, layered depth", "aerien": "deep focus, atmospheric haze in the distance", "plongee": "deep focus",
@@ -14,12 +16,31 @@ MOVES = {"plan_large": ["travelling_avant", "zoom_avant", "pano_droite", "travel
          "epaule": ["fixe", "epaule", "zoom_avant", "mise_au_point"], "subjectif": ["epaule", "travelling_avant", "fixe"]}
 
 
+NATURE = {"tempere": "temperate European landscape, oak and beech trees, damp green grass, dark brown soil", "mediterraneen": "mediterranean landscape, olive trees and dry scrub, pale limestone",
+          "continental_froid": "cold continental landscape, birch and fir trees", "montagne": "high mountain landscape, bare rock and alpine meadow", "polaire": "polar landscape, ice and tundra",
+          "desert": "desert landscape, sand and bare rock", "savane": "African savanna landscape, dry yellow grass, acacia trees", "tropical": "tropical landscape, lush dense vegetation"}
+
+
+_OUT = r"\b(outdoors?|outside|exterior|forests?|trees?|woods?land|meadows?|fields?|palisades?|villages?|streets?|hills?|mountains?|rivers?|sea|beach|sky|horizon|landscape|plains?|valley|courtyard)\b"
+_IN = r"\b(indoors?|interior|rooms?|kitchen|bedroom|corridor|hallway|cellar|cave|cabin interior|inside (?:a|an|the|of)\b.{0,40}?(?:hut|house|room|tent|cabin|building|workshop|cave|ship))\b"
+
+
+def indoors(s, place=None) -> bool:
+    """Ce plan est-il en intérieur ? L'image décrite décide : un même décor mêle parfois la forêt, la palissade et le foyer d'une hutte."""
+    look = s.get("visual", "")
+    out, inn = re.search(_OUT, look, re.I), re.search(_IN, look, re.I)
+    if bool(out) != bool(inn):
+        return bool(inn)
+    return bool((place or {}).get("inside")) and not re.search(_OUT, place.get("look", ""), re.I)
+
+
 def direct(scenes, places=()):
     """Corrige cadrages, mouvements et transitions sur place. Renvoie les corrections, en clair."""
-    notes, inside = [], {p["id"] for p in places if p.get("inside")}
+    notes, spots = [], {p["id"]: p for p in places}
     for i, s in enumerate(scenes):
         prev, before = scenes[i - 1] if i else None, (s["shot"], s["camera"], s["transition"])
-        if s.get("place") in inside and s["shot"] == "aerien":
+        inside = indoors(s, spots.get(s.get("place")))
+        if inside and s["shot"] == "aerien":
             s["shot"] = "plan_large"                       # pas de vue aérienne dans une pièce
         if s.get("dialogue") and s["shot"] in WIDE and any(d.get("who") for d in s["dialogue"]):
             s["shot"] = "plan_moyen"                       # on voit les lèvres de celui qui parle
@@ -29,7 +50,7 @@ def direct(scenes, places=()):
         ok = MOVES.get(s["shot"], MOVES["plan_moyen"])
         if s.get("dialogue"):
             ok = [m for m in ("fixe", "zoom_avant", "epaule") if m in ok or m == "fixe"]
-        if s.get("place") in inside:
+        if inside:
             ok = [m for m in ok if m != "aerien"]
         if s["camera"] not in ok or prev and s["camera"] == prev["camera"] != "fixe":
             s["camera"] = next((m for m in ok if not prev or m != prev["camera"]), ok[0])

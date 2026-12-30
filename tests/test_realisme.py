@@ -168,9 +168,10 @@ def test_plan_rate_deux_fois_remplace_par_l_image(usine):
     assert j["status"] == "done", j["error"]
     a = plans(pid)[0]["assets"]
     assert a["clip"] is None and a["clip_refused"]["score"] == 3
+    assert [t["score"] for t in a["clip_tries"]] == [2, 3] and all("six doigts" in t["issues"] for t in a["clip_tries"])
     assert all(s["assets"]["clip"] for s in plans(pid)[1:]) and usine.finis == usine.plans - 2 * (usine.plans // (n + 1))
-    fixed = db.get_project(pid)["doc"]["quality"]["fixed"]
-    assert any("remplacé par une image" in x["text"] and x["scene"] == 0 for x in fixed)
+    fixed = db.get_project(pid)["doc"]["quality"]["items"]
+    assert any("remplacé par son image" in x["text"] and x["level"] == "attention" and x["scene"] == 0 for x in fixed)
     fait = usine.plans
     lancer("generate", pid)
     assert usine.plans == fait                       # le plan refusé n'est pas retenté à chaque relance
@@ -491,3 +492,115 @@ def test_sons_revus_quand_l_image_change(monkeypatch):
         progress = staticmethod(lambda *x: None)
     pipeline._match_sounds(C, "p")
     assert seen == [1] and (feu["ambience"], feu["sounds_old"]) == ("nuit", False) and calme["ambience"] == "feu"
+
+
+def test_resultat_ecrit_apres_le_signal_de_fin(monkeypatch, tmp_path):
+    """ComfyUI envoie « execution_success » avant de remplir l'historique."""
+    reads = []
+
+    class WS:
+        __enter__ = lambda self: self
+        __exit__ = lambda *a: None
+        recv = lambda self, timeout: json.dumps({"type": "execution_success", "data": {"prompt_id": "p"}})
+
+    class R:
+        status_code = 200
+
+        def __init__(self, j=None):
+            self.j = j
+        json = lambda self: self.j
+        raise_for_status = lambda self: None
+        iter_bytes = lambda self: [b"image"]
+        __enter__ = lambda self: self
+        __exit__ = lambda *a: None
+
+    def get(path, **k):
+        reads.append(path)
+        return R({} if len(reads) < 4 else {"p": {"outputs": {"out": {"images": [{"filename": "a.png"}]}}}})
+    monkeypatch.setattr(comfy, "connect", lambda *a, **k: WS())
+    monkeypatch.setattr(comfy, "_post", lambda *a, **k: R({"prompt_id": "p"}))
+    monkeypatch.setattr(comfy, "_get", get)
+    monkeypatch.setattr(comfy.httpx, "stream", lambda *a, **k: R())
+    comfy.run({"out": {"class_type": "SaveImage", "inputs": {}}}, "out", tmp_path / "a.png")
+    assert (tmp_path / "a.png").read_bytes() == b"image" and len(reads) == 4
+
+
+def test_lieu_et_nombre_de_sujets_compares_dans_le_code(monkeypatch):
+    vu = {"trees": "", "ground": "", "walls": "", "climate": "savane", "second": "desert", "people": 4}
+    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: dict(vu))
+    neuf = lambda: {"defects": [], "matches": True, "realism": 8, "fix": "", "subjects": [{}] * 4}
+    note = lambda r: controle.score(r, strict=True)
+    r = neuf()
+    controle._place(r, "", ["tempere"], 0)
+    assert note(r) < controle.PASS and "oak" in r["fix"]
+    r = neuf()
+    controle._place(r, "", ["savane"], 3)
+    assert "4 au lieu de 3" in controle.words(r) and note(r) < controle.PASS and r["fix"].startswith("exactly 3")
+    r = {**neuf(), "subjects": [{}] * 3}
+    controle._place(r, "", ["savane"], 3)            # un des deux comptes est juste : le doute profite à l'image
+    assert note(r) == 10
+    vu["people"] = 2
+    r = neuf()
+    controle._place(r, "", [], 1)                    # une silhouette de trop derrière un sujet seul : sans gravité
+    assert note(r) >= controle.PASS
+    mains = {**neuf(), "defects": [{"kind": "mains", "severity": 2}]}
+    assert note(mains) < controle.PASS <= controle.score(mains)
+
+
+def test_plan_anime_juge_sur_des_defauts_surs(monkeypatch, maison):
+    """Cas réels de la RTX 3060 : liquide tombant du ciel et passant en jean refusés, fumée qui bouge et visage vu une seule fois acceptés."""
+    f = maison / "p.mp4"
+    audio.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=16", "-t", 5, "-pix_fmt", "yuv420p", f])
+
+    def juge(lectures, wanted="a bowl", vrai=False):
+        reps = iter(lectures)
+
+        def rep(system, user, schema, **k):
+            if "innocent" in schema["properties"]:
+                return {"evidence": "", "innocent": "someone off camera", "real": vrai}
+            return {"seen": "", "ordinary": [], "pours": "no", "defects": [], "alive": False, "newcomer": "no", "newcomer_fits": True} | next(reps)
+        monkeypatch.setattr(controle.llm, "ask_json", rep)
+        return controle.review_clip(f, wanted, until=4)["score"]
+    jet = {"pours": "a stream of liquid from the sky"}
+    assert juge([jet, jet]) < pipeline.KEEP_CLIP                                  # sans excuse possible
+    assert juge([jet, jet], "Rain falls on a bowl") >= controle.PASS              # voulu par la scène
+    assert juge([jet, {}]) >= controle.PASS and juge([jet, {}], vrai=True) < pipeline.KEEP_CLIP
+    assert pipeline.KEEP_CLIP <= juge([{}, {"newcomer": "man in jeans", "newcomer_fits": False}]) < controle.PASS
+    assert juge([{"newcomer": "man in a wool cloak"}, {}]) == 10
+    grave = lambda kind, detail: {"defects": [{"kind": kind, "detail": detail, "severity": 3}]}
+    assert juge([grave("apparition", "La matière tombe du vide"), grave("physique", "Le bol bascule seul")]) < pipeline.KEEP_CLIP      # deux genres, un même raté
+    assert juge([grave("physique", "La fumée est parfaitement identique et figée"), grave("fusion", "Image is a static loop with zero movement.")], vrai=True) == 10
+    assert juge([{"defects": [{"kind": "identite", "detail": "", "severity": 3}]}, {}]) >= controle.PASS
+
+
+def test_gens_qui_marchent_jamais_figes(usine, monkeypatch):
+    pid = prepare("cinema")
+    monkeypatch.setattr(controle, "review_clip", lambda *a, **k: {"score": 4, "defects": [{"kind": "fusion", "detail": "une main", "severity": 2}], "fix": "", "tech": [], "seen": "", "alive": True})
+    lancer("generate", pid)
+    assert all(s["assets"]["clip"] and s["assets"]["clip"]["score"] == 4 for s in plans(pid))
+
+
+def test_mains_toujours_ratees_eloignees_du_regard(usine, monkeypatch):
+    pid = prepare("equilibre")
+    n = len(plans(pid))
+    main = {"score": 5, "defects": [{"kind": "mains", "where": "", "detail": "doigts fusionnés", "severity": 2}], "fix": "five fingers", "tech": [], "seen": "", "realism": 8, "matches": True}
+    vu = []
+    monkeypatch.setattr(controle, "review_image", lambda *a, **k: vu.append(1) or main)
+    monkeypatch.setitem(pipeline.EFFORT, "equilibre", (2, 2, 0))
+    lancer("generate", pid)
+    assert len(usine.images) == 4 * n and "hands small in the frame" in usine.images[-1][0] and "hands small" not in usine.images[0][0]
+
+
+def test_climat_rappele_au_generateur():
+    d = {"brief": {"style": "photorealiste"}, "script": {"characters": [], "places": [{"id": "i", "name": "", "look": "Kitchen", "inside": True}], "intent": {"climats": ["tempere"]}}}
+    assert "oak" in script.compose_prompt(d, script.new_scene(visual="A hut")) and "oak" not in script.compose_prompt(d, script.new_scene(visual="A hut", place="i"))
+
+
+def test_interieur_decide_plan_par_plan():
+    """Cas réel : un seul décor mêlant forêt, palissade et foyer, annoncé comme intérieur."""
+    lieu = {"id": "v", "inside": True, "look": "Oak forest, wooden palisade. Interior: central hearth"}
+    plan = lambda v: script.new_scene(visual=v, place="v")
+    assert not cinema.indoors(plan("Mist over the thatched huts"), lieu) and cinema.indoors(plan("Inside a dark hut, a man works"), lieu)
+    assert cinema.indoors(plan("Two men talk"), {"inside": True, "look": "Stone kitchen"}) and not cinema.indoors(plan("A ship at sea"), {"inside": True, "look": "Cabin"})
+    d = {"script": {"places": [lieu], "intent": {"climats": ["tempere"]}}}
+    assert pipeline.climates(d, plan("Mist over the thatched huts")) == ["tempere"] and pipeline.climates(d, plan("Inside a dark hut, a man works")) == []

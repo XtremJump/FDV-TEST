@@ -105,7 +105,10 @@ def compose_prompt(doc, sc) -> str:
     people = {c["id"]: c for c in doc["script"].get("characters", [])}
     who = "; ".join(f"{people[c]['name']}: {people[c]['look']}" for c in sc["characters"] if c in people)
     place = next((p for p in doc["script"].get("places", []) if p["id"] == sc.get("place")), None)
-    bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, place and "Location: " + _no_gear(place["look"], False).strip().rstrip("."),
+    zone = next(iter((doc["script"].get("intent") or {}).get("climats") or []), None)
+    # Sans rappel du climat, le générateur dessine par défaut une savane autour d'une hutte.
+    nature = cinema.NATURE.get(zone, "") if not cinema.indoors(sc, place) else ""
+    bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, place and "Location: " + _no_gear(place["look"], False).strip().rstrip("."), nature,
             _no_gear(sc["light"]) or place and _no_gear(place.get("light", "")), _no_gear(doc["script"].get("look", "")), cinema.DEPTH.get(sc["shot"], "") if kind in REAL_STYLES else "",
             style, REAL if kind in REAL_STYLES else "", sc.get("fix", "").strip().rstrip(".")]
     return ". ".join(b.strip().rstrip(".") for b in bits if b) + ". No text, no watermark, no logo."
@@ -205,7 +208,7 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
 « look » : identité visuelle commune en anglais (palette, lumière, texture), sans sujet précis ni matériel de tournage, 20 mots maximum.
 « music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
 « characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, visage, cheveux, tenue). Liste vide sinon.
-« places » : les décors qui reviennent dans plusieurs plans, avec une description fixe en anglais : relief, végétation ou architecture, matières, couleurs, objets repères ; « light » : heure et météo ; « inside » : vrai pour un intérieur.
+« places » : les décors qui reviennent dans plusieurs plans, avec une description fixe en anglais. Commence par la région réelle et son climat, avec ses plantes et son sol (« temperate oak forest of northern Gaul, damp green meadows »), puis : relief, végétation ou architecture, matières, couleurs, objets repères ; « light » : heure et météo ; « inside » : vrai pour un intérieur. Un décor est un seul endroit : l'intérieur d'une hutte et le village autour sont deux décors.
 « facts » : les faits essentiels, chacun avec l'identifiant de sa source (vide si aucune).""",
                         _obj(title=S, synopsis=S, look=S, music=S, characters=_arr(_obj(name=S, look=S, voice=_enum(["homme", "femme", "homme âgé", "femme âgée", "jeune homme", "jeune femme"])), hi=5),
                              places=_arr(_obj(name=S, look=S, light=S, inside={"type": "boolean"}), hi=6),
@@ -262,7 +265,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
 « transition » mène au plan suivant : le plus souvent « coupe », « fondu » entre deux idées, « noir » en fin de partie. Varie les cadrages et les mouvements."""
             res = llm.ask_json(system, ask, _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
             got = _spoken(res)
-            if got < words * .65 and brief["type"] not in ("musical", "film"):
+            if got < words * .85 and brief["type"] not in ("musical", "film"):
                 again = llm.ask_json(system, ask + f"\n\nTa version précédente était trop courte ({got} mots). Développe {'les dialogues' if talk else 'la narration'} jusqu'à {words} mots.",
                                      _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
                 if _spoken(again) > got:
