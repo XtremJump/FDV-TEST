@@ -31,10 +31,14 @@
   - Première vidéo : 3 plans animés sur 6. Deuxième : 6 sur 6, avec des soldats modernes dans un plan. Contrôle corrigé, plan refait : 6 sur 6, 29,6 s.
   - Contrôle des prises, sur trois passages : 15 bonnes sur 15 gardées, 9 mauvaises sur 9 refusées. Images : 2 bonnes refusées à tort sur 21, aucune mauvaise gardée.
   - Restent visibles : une palissade qui ressemble à une clôture de jardin, un feu à l'entrée d'une hutte, un décor peu varié.
+- Dialogue avec lèvres synchronisées par InfiniteTalk sur ce même PC (30 décembre 2026), deux frères dans une cuisine, 4 plans, 19,9 s :
+  - 1 h 20 en tout, dont 8 min 50 par morceau de 2,9 s de plan parlé. Mémoire graphique 11,4 Go, mémoire vive libre 1,3 à 1,7 Go au plus bas : rien de lourd ne doit tourner à côté.
+  - Lien mesuré entre bouche et voix : 0,68, contre 0,08 au hasard. Décalage dû au montage : 25 ms au plus. Répliques retranscrites sans faute.
+  - Visages fidèles à leur portrait dans les quatre plans (FLUX.2 klein). Une image ratée, une personne sans tête visible, n'a pas été vue par le contrôle et a été refaite à la main.
 
 ## Pas encore vérifié
 
-- InfiniteTalk, MOSS-Image et Wan 2.2 14B complet avec leurs vrais poids : ComfyUI accepte leurs recettes, sans plus.
+- MOSS-Image et Wan 2.2 14B complet avec leurs vrais poids : ComfyUI accepte leurs recettes, sans plus.
 - Machine louée chez un hébergeur.
 
 - Qwen3-TTS avec ses vrais poids.
