@@ -412,7 +412,9 @@ _WHO = r"\b(?:m[ae]n|wom[ae]n|child(?:ren)?|boys?|girls?|people|persons?|figures
 
 
 def peopled(s) -> bool:
-    return bool(s["characters"] or re.search(_WHO, s["visual"], re.I))
+    # « empty of people », « no soldiers » : cité pour dire qu'il n'y a personne.
+    seen = re.sub(r"\b(?:no|without|empty of|devoid of|free of|not a single)\s+(?:\w+\s+){0,2}?(?:people|persons?|m[ae]n|wom[ae]n|figures?|crowds?|soldiers?|human \w+)\b", "", s["visual"], flags=re.I)
+    return bool(s["characters"] or re.search(_WHO, seen, re.I))
 
 
 def _still_empty(s):
@@ -673,6 +675,14 @@ Pour chacune : le numéro et la description entière corrigée, en anglais, et �
             rows[e["index"]]["look"] = e["look"].split(" Lumière :")[0].strip()
             if rows[e["index"]].get("light") and e.get("light", "").strip():
                 rows[e["index"]]["light"] = e["light"].strip()
+
+
+def motions_for(scenes, brief, check=None) -> list[str]:
+    """Mouvement d'après l'image seule : celui de l'ancienne image parlerait de choses qui n'y sont plus."""
+    return llm.ask_json(_system(brief), "Voici ce que montrent des plans :\n" + "\n".join(f"{k}. {s['visual']}" for k, s in enumerate(scenes)) + f"""
+
+Pour chacun des {len(scenes)} plans, dans le même ordre : ce qui bouge dans cette image, en anglais, un seul mouvement simple et lent, avec seulement ce qui y est décrit.""",
+                        _obj(motions=_arr(S, len(scenes), len(scenes))), temperature=.2, check=check)["motions"]
 
 
 def sounds_for(scenes, brief, check=None) -> list[dict]:

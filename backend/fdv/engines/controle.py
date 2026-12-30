@@ -323,6 +323,8 @@ def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
     tech, dur = measure_clip(src), probe(src)["duration"]
     end = min(dur, until or dur) - .08
     found, grave, alive, seen = {}, set(), False, ""
+    words_of = lambda t: {w[:5] for w in re.findall(r"[a-z]{3,}", t.lower())} - {"the", "and", "a", "from", "with", "into", "that", "this", "man", "men", "woman", "wearin", "one", "its", "it", "modern"[:5], "small", "large"}
+    planned = words_of(wanted.partition("Movement:")[2])      # « a block of ice falls » demandé n'est ni un intrus ni un objet qui se déforme
     with tempfile.TemporaryDirectory() as t:
         for turn, marks in enumerate(((0, .25, .5, .75, 1), (0, .12, .37, .62, .87))):
             views = [_shot(src, t, f"{turn}{k}", at=end * f, side=768) for k, f in enumerate(marks)]
@@ -343,10 +345,12 @@ def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
                 found[d["kind"]] = {**(d if not old or d["severity"] > old["severity"] else old), "views": (old or {}).get("views") or views}
         for d in found.values():
             # Un défaut éliminatoire à chaque lecture, même décrit autrement (« ça tombe du ciel », « le bol bascule seul ») : c'est retenu. Interrogé de nouveau, le modèle invente toujours une excuse (« quelqu'un verse, hors champ »).
-            sure = d["kind"] == "epoque" or d["kind"] in FATAL and len(grave) > 1 and not (d["kind"] == "apparition" and re.search(_FALLS, wanted, re.I))
+            expected = d["kind"] != "identite" and len(planned & words_of(d["detail"])) >= 2
+            sure = not expected and d["kind"] == "epoque" or not expected and d["kind"] in FATAL and len(grave) > 1 and not (d["kind"] == "apparition" and re.search(_FALLS, wanted, re.I))
             if d["severity"] >= 2 and not sure and not _confirm(d["views"], f"{MOVES[d['kind']]} : {d['detail']}",
                                                    "The pictures are successive instants of one film shot. A moving camera, walking people, smoke, fire, dust, water, cloth, hair, changing light and motion blur are NORMAL. "
                                                    "Matter pouring out of empty air, a solid object that changes shape or moves by itself, or a body part that appears or vanishes in full view is NOT normal. "
+                                                   + (f"This movement was requested by the director and is NORMAL: {wanted.partition('Movement:')[2].strip()} " if expected else "") +
                                                    "Judge only what the pictures show: someone off camera, a hidden wire or a special effect are NOT acceptable explanations.", check):
                 d["severity"] = 1
     defects = [{"kind": d["kind"], "where": "", "detail": d["detail"], "severity": d["severity"]} for d in found.values()]

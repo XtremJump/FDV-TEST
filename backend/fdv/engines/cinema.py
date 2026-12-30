@@ -54,12 +54,19 @@ def zones(s, place, climats) -> list:
     return list(climats)
 
 
+def at_sea(s, place=None):
+    """Ni grillons ni vagues sur le sable en haute mer."""
+    if s.get("ambience") in ("nuit", "ville", "mer") and zones(s, place, ["terre"]) == ["mer"]:
+        s["ambience"] = "sousmarin" if re.search(r"\b(underwater|seabed|sunken)\b", s.get("visual", ""), re.I) else "large"
+
+
 def direct(scenes, places=()):
     """Corrige cadrages, mouvements et transitions sur place. Renvoie les corrections, en clair."""
     notes, spots = [], {p["id"]: p for p in places}
     for i, s in enumerate(scenes):
         prev, before = scenes[i - 1] if i else None, (s["shot"], s["camera"], s["transition"])
         inside = indoors(s, spots.get(s.get("place")))
+        at_sea(s, spots.get(s.get("place")))
         if inside and s["shot"] == "aerien":
             s["shot"] = "plan_large"                       # pas de vue aérienne dans une pièce
         if s.get("dialogue") and s["shot"] in WIDE and any(d.get("who") for d in s["dialogue"]):

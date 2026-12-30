@@ -65,7 +65,7 @@ def _two_lines(t, limit):
     return t[:mid] + "\\N" + t[mid + 1:] if mid else t
 
 
-def ass(lines, style, w, h, *, title=None, outro=None, total=0.0) -> str:
+def ass(lines, style, w, h, *, title=None, outro=None, total=0.0, high=False) -> str:
     """lines : [(début du plan, phrase)]. title et outro : cartons (texte, début, fin)."""
     tall = h > w
     u = min(w, h) / 1080
@@ -93,7 +93,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     ev = []
     for card in (title, outro):
         if card and card[0]:
-            ev.append(f"Dialogue: 2,{_t(card[1])},{_t(card[2])},titre,,0,0,0,,{{\\fad(500,600)}}{_esc(card[0])}")
+            up = f"{{\\an8}}" if high and card is title else ""
+            ev.append(f"Dialogue: 2,{_t(card[1])},{_t(card[2])},titre,,0,0,{int(h * .13) if up else 0},,{up}{{\\fad(500,600)}}{_esc(card[0])}")
     if style in ("classique", "mobile", "impact"):
         limit = {"classique": 76 if not tall else 52, "mobile": 20, "impact": 15}[style]
         cs = chunks(lines, limit)

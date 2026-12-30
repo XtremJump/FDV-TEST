@@ -364,6 +364,7 @@ def clip_plan(doc, s) -> dict:
 
 def do_clips(ctx, pid, sids, force=False):
     """Tourne les plans, les fait contrôler, refait les ratés, puis affine ceux qui sont gardés. Un plan qui reste mauvais est remplacé par son image, avec un mouvement de caméra."""
+    _match_motions(ctx, pid, sids)
     extra, see, lo, hi = EFFORT[doc_of(pid)["brief"]["quality"]][2], can_see(pid), ctx._lo, ctx._hi
     todo = []
     for sid in sids:
@@ -576,7 +577,20 @@ def _match_sounds(ctx, pid):
         return
     ctx.progress(0, "Sons accordés aux nouvelles images")
     for s, r in zip(old, judge(pid, script.sounds_for, old, d["brief"], check=ctx.check) or []):
-        patch_scene(pid, s["id"], lambda x, r=r: x.update(ambience=r["ambience"], sounds=r["sounds"], sounds_old=False))
+        def f(x, r=r):
+            x.update(ambience=r["ambience"], sounds=r["sounds"], sounds_old=False)
+            cinema.at_sea(x, next((p for p in d.get("script", {}).get("places", []) if p["id"] == x.get("place")), None))
+        patch_scene(pid, s["id"], f)
+
+
+def _match_motions(ctx, pid, sids):
+    d = doc_of(pid)
+    old = [s for s in d["scenes"] if s["id"] in sids and s.get("motion_old")]
+    if not old or not llm.available()[0]:
+        return
+    ctx.progress(0, "Mouvements accordés aux nouvelles images")
+    for s, m in zip(old, judge(pid, script.motions_for, old, d["brief"], check=ctx.check) or []):
+        patch_scene(pid, s["id"], lambda x, m=m: x.update(motion_prompt=m.strip(), motion_old=False))
 
 
 def do_sfx(ctx, pid):

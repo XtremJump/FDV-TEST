@@ -3,11 +3,11 @@ Présentés comme tels dans l'interface. Ils servent quand les modèles audio ne
 import numpy as np
 
 SR = 48000
-AMBIENCES = {"aucune": "Aucune", "vent": "Vent", "pluie": "Pluie", "mer": "Mer", "feu": "Feu", "grondement": "Grondement sourd",
+AMBIENCES = {"aucune": "Aucune", "vent": "Vent", "pluie": "Pluie", "mer": "Mer, vagues sur le rivage", "large": "Haute mer calme", "feu": "Feu", "grondement": "Grondement sourd",
              "nuit": "Nuit, insectes", "ville": "Rumeur de ville", "sousmarin": "Sous l'eau", "espace": "Souffle spatial"}
 
 # La même ambiance, décrite pour le modèle de bruitage.
-PROMPTS = {"vent": "wind blowing over open land, gentle gusts", "pluie": "steady rain falling on leaves and ground", "mer": "ocean waves rolling onto a shore", "feu": "large fire crackling and burning",
+PROMPTS = {"vent": "wind blowing over open land, gentle gusts", "pluie": "steady rain falling on leaves and ground", "mer": "ocean waves rolling onto a shore", "large": "calm open ocean far from any shore, soft wind, gentle swell, no breaking waves, no insects, no birds", "feu": "large fire crackling and burning",
            "grondement": "deep distant earth rumble, low frequency", "nuit": "quiet night with crickets", "ville": "distant city street ambience, traffic and people far away",
            "sousmarin": "underwater ambience, deep muffled bubbles", "espace": "deep slow evolving drone, vast empty space"}
 
@@ -43,6 +43,8 @@ def ambience(kind, seconds, seed=0):
         if kind == "mer":
             w = .5 + .5 * np.sin(2 * np.pi * t / rng.uniform(7, 9) + rng.uniform(0, 6))
             return _band(rng, n, 80, 2500, -.6) * (.2 + .8 * w ** 2.2)
+        if kind == "large":
+            return _band(rng, n, 60, 500, -.7) * _slow(rng, n, 5, .5, 1) + .25 * _band(rng, n, 200, 900, -.4) * _slow(rng, n, 3, .1, .8)
         if kind == "feu":
             c = np.zeros(n, "float32")
             q = int(seconds * 14) + 1

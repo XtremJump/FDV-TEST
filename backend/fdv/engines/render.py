@@ -144,6 +144,19 @@ def layout(doc) -> list[dict]:
     return out
 
 
+def _sky(scene, folder) -> bool:
+    """Le titre se lit-il mieux en haut ? Blanc sur le pont blanc d'un navire, il disparaît ; dans un ciel uni, il ressort."""
+    from . import controle
+    im = scene["assets"].get("image")
+    try:
+        x = controle._frames(folder / im["file"], 160)[0]
+    except Exception:
+        return False
+    h = len(x)
+    busy = lambda z: float(np.abs(np.diff(z, axis=1)).mean() * 4 + max(0, z.mean() - 90) * .6)      # détails, et clarté sous des lettres blanches
+    return busy(x[int(h * .12):int(h * .34)]) < .7 * busy(x[int(h * .38):int(h * .62)])
+
+
 def render(doc, folder: Path, out: Path, ctx, *, size, codec="h264", subs=None, draft=False, exact=None):
     """Assemble tout le projet dans `out`. folder : dossier du projet."""
     scenes, b = doc["scenes"], doc["brief"]
@@ -232,7 +245,7 @@ def render(doc, folder: Path, out: Path, ctx, *, size, codec="h264", subs=None, 
     talk = next((lay[i]["start"] for i, s in enumerate(scenes) if s.get("dialogue")), total)
     title = (doc["script"]["title"], .3, min(total * .5, 3.6, max(1.8, talk))) if b.get("title_card") else None
     outro = (b.get("outro", "").strip(), max(0, total - 3.2), total) if b.get("outro", "").strip() else None
-    (work / "textes.ass").write_text(subtitles.ass(lines, subs, *size, title=title, outro=outro, total=total), "utf-8")
+    (work / "textes.ass").write_text(subtitles.ass(lines, subs, *size, title=title, outro=outro, total=total, high=bool(title) and _sky(scenes[0], folder)), "utf-8")
     shutil.copytree(config.ASSETS / "fonts", work / "polices")
 
     ctx.progress(.7, "Encodage final")

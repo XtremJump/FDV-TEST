@@ -802,3 +802,29 @@ def test_reponse_coupee_sans_recommencer(monkeypatch):
     monkeypatch.setattr(llm.httpx, "stream", stream)
     assert llm.ask_json("", "", {}, limit=400, silent={"covered": 0}) == {"covered": 0} and len(envois) == 1
     assert 400 in (envois[0].get("max_tokens"), envois[0].get("options", {}).get("num_predict"))
+
+
+def test_mer_calme_lieu_vide_et_titre_dans_le_ciel(maison):
+    from fdv.engines import cinema, subtitles, synth
+    s = script.new_scene(visual="Two lifeboats on a flat dark ocean, empty of people", ambience="nuit")
+    cinema.at_sea(s)
+    assert s["ambience"] == "large" and not script.peopled(s) and synth.ambience("large", 2).any()
+    s = script.new_scene(visual="A village at night", ambience="nuit")
+    cinema.at_sea(s)
+    assert s["ambience"] == "nuit" and script.peopled(script.new_scene(visual="Three men, no women"))
+    # ciel uni et sombre au-dessus d'un navire clair et détaillé
+    audio.ffmpeg(["-f", "lavfi", "-i", "color=0x101830:s=320x180", "-f", "lavfi", "-i", "testsrc2=s=320x110", "-filter_complex", "overlay=0:65", "-frames:v", 1, maison / "a.png"])
+    audio.ffmpeg(["-f", "lavfi", "-i", "color=0x101830:s=320x180", "-frames:v", 1, maison / "b.png"])
+    vu = [render._sky({"assets": {"image": {"file": f}}}, maison) for f in ("a.png", "b.png", "absent.png")]
+    assert vu == [True, False, False]
+    assert "\\an8" in subtitles.ass([], "aucun", 1920, 1080, title=("Titre", 0, 3), high=True) and "\\an8" not in subtitles.ass([], "aucun", 1920, 1080, title=("Titre", 0, 3))
+
+
+def test_intrus_demande_par_le_mouvement(monkeypatch, maison):
+    """Cas réel : le bloc de glace demandé, pris pour un anachronisme, coûtait une prise de six minutes."""
+    f = maison / "c.mp4"
+    audio.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=16:d=2", f])
+    rep = {"seen": "", "ordinary": [], "pours": "no", "defects": [], "alive": True, "newcomer": "a large block of ice on the deck", "newcomer_fits": False}
+    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: {"evidence": "", "innocent": "", "real": False} if "chief inspector" in a[0] else json.loads(json.dumps(rep)))
+    note = lambda m: controle.review_clip(f, "The bow grazes an iceberg\nMovement: " + m)["score"]
+    assert note("a block of ice falls on the deck") > controle.PASS > note("the sea moves gently")

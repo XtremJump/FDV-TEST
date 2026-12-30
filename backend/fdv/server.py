@@ -345,6 +345,10 @@ def edit_scene(pid, sid, b: dict = Body()):
             s["sounds_old"] = False
         elif "visual" in b and b["visual"].strip() != before.strip():
             s["sounds_old"] = True         # l'ambiance et les bruits seront revus d'après la nouvelle image
+        if "motion_prompt" in b:
+            s["motion_old"] = False
+        elif "visual" in b and b["visual"].strip() != before.strip():
+            s["motion_old"] = True
         if {"visual", "shot", "light", "characters", "place"} & set(b):
             s["fix"] = ""                  # correction prévue pour l'ancienne image
             for a in ("image", "clip"):
