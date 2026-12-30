@@ -594,3 +594,13 @@ def test_mains_toujours_ratees_eloignees_du_regard(usine, monkeypatch):
 def test_climat_rappele_au_generateur():
     d = {"brief": {"style": "photorealiste"}, "script": {"characters": [], "places": [{"id": "i", "name": "", "look": "Kitchen", "inside": True}], "intent": {"climats": ["tempere"]}}}
     assert "oak" in script.compose_prompt(d, script.new_scene(visual="A hut")) and "oak" not in script.compose_prompt(d, script.new_scene(visual="A hut", place="i"))
+
+
+def test_interieur_decide_plan_par_plan():
+    """Cas réel : un seul décor mêlant forêt, palissade et foyer, annoncé comme intérieur."""
+    lieu = {"id": "v", "inside": True, "look": "Oak forest, wooden palisade. Interior: central hearth"}
+    plan = lambda v: script.new_scene(visual=v, place="v")
+    assert not cinema.indoors(plan("Mist over the thatched huts"), lieu) and cinema.indoors(plan("Inside a dark hut, a man works"), lieu)
+    assert cinema.indoors(plan("Two men talk"), {"inside": True, "look": "Stone kitchen"}) and not cinema.indoors(plan("A ship at sea"), {"inside": True, "look": "Cabin"})
+    d = {"script": {"places": [lieu], "intent": {"climats": ["tempere"]}}}
+    assert pipeline.climates(d, plan("Mist over the thatched huts")) == ["tempere"] and pipeline.climates(d, plan("Inside a dark hut, a man works")) == []

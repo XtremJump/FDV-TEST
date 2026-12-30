@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 
 from . import audio, config, db
-from .engines import comfy, controle, llm, render, research, script, synth
+from .engines import cinema, comfy, controle, llm, render, research, script, synth
 from .engines.voice import engines as voice_engines
 from .engines.voice import voices
 from .engines.voice.narrator import Narrator
@@ -155,7 +155,7 @@ def wanted(doc, s) -> str:
 def climates(doc, s) -> list:
     """Climats admis pour ce plan. Rien à vérifier en intérieur."""
     place = next((p for p in doc["script"].get("places", []) if p["id"] == s.get("place")), {})
-    return [] if place.get("inside") else (doc["script"].get("intent") or {}).get("climats") or []
+    return [] if cinema.indoors(s, place) else (doc["script"].get("intent") or {}).get("climats") or []
 
 
 def avoid(doc):
@@ -558,7 +558,7 @@ def do_sfx(ctx, pid):
             got["sfx"] = make(s["sfx"], min(12, lay["duration"]), 1, s["id"], s["id"])
         got["bed"] = None
         if s["ambience"] in synth.PROMPTS:
-            inside = places.get(s.get("place"), {}).get("inside")
+            inside = cinema.indoors(s, places.get(s.get("place")))
             got["bed"] = make(synth.PROMPTS[s["ambience"]] + (", heard from inside a room" if inside else ", wide open space") + ", continuous natural field recording, steady, no music, no voices", 11, 7, "fond", s["id"])
         got["sounds"] = [{**make(x["what"].strip().rstrip(".") + ", close realistic foley recording, no music, no voices", min(10, lay["duration"]) if x["when"] == "continu" else 4, 11 + j, s["id"], s["id"]),
                           "what": x["what"], "when": x["when"]} for j, x in enumerate(s.get("sounds") or []) if x["what"].strip()]
