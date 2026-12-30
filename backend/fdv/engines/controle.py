@@ -118,7 +118,7 @@ _GUIDE = """Work in this order.
 3. "defects": visible errors only. kind: mains = hands, visage = face, anatomie = extra, missing or fused limbs, double = duplicated head, body part or cloned subject, objet = broken or melted object, flottant = floating element,
  lumiere = inconsistent light or shadow, epoque = anachronism, science = scientifically wrong, sujet = main subject missing or wrong, texte = stray text, artificiel = plastic, CGI or painted look, materiel = film equipment, continuite = differs from the reference.
  severity: 3 = any viewer would notice at once, 2 = noticeable on a second look, 1 = minor. "detail" and "where" in French, one short phrase each. Empty list if nothing is wrong.
-4. "matches": does it show the main subject and action of the request?
+4. "matches": does it show the main subject and action of the request? The side from which people are seen (front, profile, back) never matters: it is not a defect either.
 5. "realism": 0 to 10, 10 = indistinguishable from a real photograph.
 6. "fix": one short English phrase to ADD to the generation prompt so the worst defect disappears, stated positively (only what must be seen, with exact numbers; never name the thing to remove). Empty if no defect.
 Every "where" and "detail" is written in French."""
@@ -133,7 +133,7 @@ _PLACE = """You are a geographer and botanist. Look only at the plants, soil and
 "climate": the climate zone where such a landscape exists. "second": another possible zone, or the same one.
 "people": number of persons or large animals in the foreground or middle distance. Do not count tiny or blurred silhouettes far away.
 "zip": true if you see a zip fastener on a garment.
-"garments": the clothes and headgear of the people, by their usual names. "glass": true if a window of a building has glass panes.
+"garments": the clothes and headgear of the people, by their usual names. "glass": true if a window of a building has glass panes. "chimney": true if you see a fireplace built into a wall, or a chimney. A fire on the ground = false.
 "fittings": how the clothes are closed (buttons, laces, zip...), and the taps, lamps, sockets and small objects of the room, as you see them."""
 _MODERN = r"\bzip\w*|velcro|plastic|polyester|\bnylon|power outlet|light switch|wall switch|wall plug|electrical? (?:socket|outlet)|sneakers?|smartphone|\bled\b|wrist ?watch|fluorescent|television"
 _OLD = r"\b(?:[1-9]\d{2}|1[0-8]\d{2}|19[0-2]\d)\b|avant (?:J|notre)|\bav\. ?J|antiqu|médiév|moyen[- ]âge|gaul|romain|préhist|napol"
@@ -152,8 +152,8 @@ def _place(r, view, climates, asked, check=None, period=""):
     """Le lieu et le nombre de sujets sont regardés à part, sans dire au modèle ce qu'on attend : sinon il répond ce qu'on espère. La comparaison est faite ici."""
     from .script import I, S, _enum, _obj
     zones = [k for k in CLIMATES if k not in ("espace", "mer") or k in climates]      # sinon un village poussiéreux devient « espace »
-    p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(zones), second=_enum(zones), people=I, zip={"type": "boolean"}, garments=S, glass={"type": "boolean"}, fittings=S), temperature=.1, check=check, images=[view], limit=600,
-                     silent={"trees": "", "ground": "", "walls": "", "climate": "invisible", "second": "invisible", "people": asked, "zip": False, "garments": "", "glass": False, "fittings": ""})
+    p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(zones), second=_enum(zones), people=I, zip={"type": "boolean"}, garments=S, glass={"type": "boolean"}, chimney={"type": "boolean"}, fittings=S), temperature=.1, check=check, images=[view], limit=600,
+                     silent={"trees": "", "ground": "", "walls": "", "climate": "invisible", "second": "invisible", "people": asked, "zip": False, "garments": "", "glass": False, "chimney": False, "fittings": ""})
     if climates == ["mer"]:
         # En pleine mer, le modèle répond par la température (« continental froid ») : seule la terre ferme est une erreur.
         ashore = re.search(r"(?<!no )(?<!without )(?<!not )\b(?:trees?|oaks?|palms?|grass|bushes|forest|meadow|soil|sand)\b", f"{p['trees']} . {p['ground']}", re.I)
@@ -180,10 +180,10 @@ def _place(r, view, climates, asked, check=None, period=""):
         r["defects"].append({"kind": "epoque", "where": "", "detail": f"vêtement moderne : {sewn}", "severity": 3})
         r["fix"] = "hand-woven clothes of the period on every person" + (". " + r["fix"] if r["fix"] else "")
     if re.search(_ANCIENT, period, re.I):
-        built = "vitres" if p.get("glass") else "colombages" if said(r"half[- ]timber\w*|timber[- ]fram\w+", p.get("walls", "")) else None
+        built = "vitres" if p.get("glass") else "colombages" if said(r"half[- ]timber\w*|timber[- ]fram\w+", p.get("walls", "")) else "cheminée" if p.get("chimney") else None
         if built:
             r["defects"].append({"kind": "epoque", "where": "", "detail": f"maison d'une autre époque : {built}", "severity": 3})
-            r["fix"] = "walls of smooth earth daub, small openings closed by wooden shutters, thatched roofs" + (". " + r["fix"] if r["fix"] else "")
+            r["fix"] = ("an open fire on the earth floor in the middle of the room, smoke rising to the thatched roof" if built == "cheminée" else "walls of smooth earth daub, small openings closed by wooden shutters, thatched roofs") + (". " + r["fix"] if r["fix"] else "")
     # Les deux comptes doivent être faux : chacun se trompe parfois seul. Un objet demandé (« one bowl ») n'est pas une personne.
     if 0 < asked <= 8 and p["people"] != asked and len(r.get("subjects", [])) not in (0, asked):
         r["defects"] = [d for d in r["defects"] if d["kind"] != "sujet"]

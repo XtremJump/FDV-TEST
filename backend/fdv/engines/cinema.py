@@ -86,6 +86,9 @@ def direct(scenes, places=()):
             s["shot"] = "plan_large"                       # pas de vue aérienne dans une pièce
         if s.get("dialogue") and s["shot"] in WIDE and any(d.get("who") for d in s["dialogue"]):
             s["shot"] = "plan_moyen"                       # on voit les lèvres de celui qui parle
+        if not s.get("dialogue") and s["shot"] not in WIDE and not re.search(r"\b(?:look\w*|gaz\w*|star(?:es|ing)|watch\w*|horizon|walk\w*|leav\w*|silhouettes?)\b", s.get("visual", ""), re.I):
+            # Un geste de près vu de dos ne montre rien : ni le visage, ni les mains.
+            s["visual"] = re.sub(r",?\s*\b(?:(?:seen|viewed|shown|shot|filmed)\s+)?from (?:behind|the back)\b", "", s.get("visual", ""), flags=re.I).strip()
         if prev and s["shot"] == prev["shot"] and (i < 2 or scenes[i - 2]["shot"] == s["shot"] or s.get("place") and s.get("place") == prev.get("place")):
             # Même cadre deux fois au même endroit : le raccord saute aux yeux. On change nettement de taille de plan, mais jamais celui où l'on doit voir parler.
             if s.get("dialogue") and s["shot"] in CLOSE and not prev.get("dialogue"):

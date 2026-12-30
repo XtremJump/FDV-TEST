@@ -887,6 +887,8 @@ def test_anachronismes_vus_et_consigne_positive(monkeypatch):
     assert not voir("2024, Paris") and "vitres" not in voir("1789, Paris")
     vu.update(garments="linen tunic, no hoodie", glass=False, walls="earth daub, not half-timbered")
     assert not voir("Gaule, 52 av. J.-C.")
+    vu.update(chimney=True)
+    assert "cheminée" in voir("Gaule, 52 av. J.-C.") and not voir("1789, Paris")
     assert controle._positive("remove all modern glass bottles") == ""
     assert controle._positive("clay jugs on the table, no glass bottles. exactly 2 people") == "clay jugs on the table. exactly 2 people"
 
@@ -899,3 +901,9 @@ def test_tenues_des_anonymes():
     assert "People wear" not in script.compose_prompt(doc, {**sc, "visual": "Smoke over thatched roofs"})
     assert cinema.indoors({"visual": "Interior of a house, a woman in a plain wool dress"})
     assert not cinema.indoors({"visual": "A plain wool dress on an open plain"})
+
+
+def test_geste_de_pres_jamais_de_dos():
+    sc = [script.new_scene(visual="A woman grinds millet, seen from behind, in a mortar", shot="plan_moyen"), script.new_scene(visual="A guard seen from behind looks at the horizon", shot="plan_moyen")]
+    cinema.direct(sc)
+    assert sc[0]["visual"] == "A woman grinds millet, in a mortar" and "from behind" in sc[1]["visual"]
