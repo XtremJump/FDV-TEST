@@ -635,3 +635,19 @@ def test_prise_ratee_demandee_a_la_main_signalee(usine):
     assert lancer("clip", pid, scene=sid)["status"] == "done"
     assert plans(pid)[1]["assets"]["clip"]["score"] == 2
     assert any("Plan 2" in str(w) and "défaut visible" in str(w) for w in db.get_project(pid)["doc"]["warnings"])
+
+
+def test_silences_de_jeu_quand_les_voix_sont_courtes():
+    def doc(tail=0.0):
+        voix = lambda s: {"voice": {"seconds": s, "lines": []}}
+        r = [{"who": "a", "text": "Non.", "emotion": "colere"}]
+        return {"brief": {**pipeline.BRIEF, "duration": 20, "format": "16:9"},
+                "scenes": [script.new_scene(narration="La nuit tombe.", assets=voix(2.5), tail=tail)] + [script.new_scene(dialogue=r, assets=voix(2.5)) for _ in range(4)]}
+    total = lambda d: sum(x["duration"] for x in render.layout(d))
+    d = doc()
+    avant = total(d)
+    pipeline.breathe(d)
+    assert avant < 16 and total(d) > avant + 4 and total(d) <= 20.2 and all(s["tail"] <= 1.6 for s in d["scenes"])
+    d = doc(.3)
+    pipeline.breathe(d)
+    assert [s["tail"] for s in d["scenes"]] == [.3, 0, 0, 0, 0]                 # réglé à la main : rien n'est touché
