@@ -390,3 +390,9 @@ def test_image_et_mouvement_refaits_apres_une_coupe(monkeypatch):
     monkeypatch.setattr(llm, "ask_json", lambda sy, u, *a, **k: seen.append(u) or {"plans": [{"image": "A stone lighthouse in a violent storm", "mouvement": "waves crash"}, {"image": "A woman trims a lamp wick in a tower", "mouvement": "hands move"}]})
     verite.match_images("s", s, Ctx, "Tempête")
     assert s[0]["visual"].startswith("A stone") and s[0]["motion_prompt"] == "waves crash" and "aucune, à créer" in seen[0] and not s[1].get("twin")
+
+
+def test_derniere_phrase_raconte_au_lieu_de_philosopher(monkeypatch):
+    b = {"fin": "Le corps de son frère est enfermé dans le mur du phare.", "promesse": "Où est son frère ?", "personnages": [{"nom": "Sidonie", "role": "gardienne"}]}
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"phrases": ["Le phare ne guide pas les vivants, il garde les morts.", "Son frère était enfermé dans le mur du phare depuis dix ans.", "La vérité dort dans la pierre.", ""]})
+    assert fiction.last_words("s", b, Ctx).startswith("Son frère était enfermé")

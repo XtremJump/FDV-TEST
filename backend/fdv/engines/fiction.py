@@ -1,6 +1,7 @@
 """Mode « Histoire inventée » : le monde, les personnages, la suite des causes et la fin sont décidés avant d'écrire le premier plan.
 Une fois l'histoire écrite, on cherche les contradictions et on les corrige, jusqu'à ce qu'il n'en reste plus."""
 import random
+import re
 
 from . import llm
 from .demande import plain
@@ -25,7 +26,7 @@ Durée : {brief['duration']} secondes.
 {sheet}
 
 Invente l'histoire AVANT de l'écrire, à la taille de cette durée : un seul fil principal, peu de personnages, une fin qui répond au début.
-« promesse » : la question que se pose le spectateur dès les premières secondes.
+« promesse » : la vraie question, avec un point d'interrogation, que se pose le spectateur dès les premières secondes.
 « regles » : ce qui est possible et impossible dans ce monde (époque, techniques, magie, distances). Tout le récit s'y tient.
 « personnages » : nom, rôle, ce qu'il veut, ce qu'il cache ou ignore (vide si rien).
 « chronologie » : {max(3, min(12, shots))} événements au plus, dans l'ordre où ils arrivent, chacun causé par un précédent. Aucun hasard ne sauve un personnage.
@@ -33,14 +34,38 @@ Invente l'histoire AVANT de l'écrire, à la taille de cette durée : un seul fi
 « fin » : un seul fait précis, sous les yeux du spectateur, en une phrase simple. Il répond à la question du début et découle du dernier événement. Pas de morale, pas de « prouvant que », pas de deuxième révélation. Ce qui était inconnu (une ombre, une voix, un objet) est identifié : on sait qui c'est, ou ce que c'est.
 « derniere_phrase » : la phrase exacte que dira le narrateur à la fin, 8 à 18 mots. Elle dit ce fait clairement, pour quelqu'un qui n'a rien lu d'autre, et donne envie de revoir le début. Elle nomme une personne ou une chose et ce qui lui est arrivé, comme « Le gardien qui lui répondait était mort depuis dix ans. » Jamais une formule sur la lumière, le monde, le temps ou le destin.
 Chaque événement se voit ou s'entend : un geste, une parole précise, un objet, un fait. Interdits : « elle comprend que », « une certitude », « son destin », les symboles et les états d'âme à la place d'une action.
-Écris les paroles et les questions importantes mot pour mot. La fin apporte une information nouvelle qui change le sens du début.
+Écris mot pour mot les paroles, les questions et les messages importants : si un message apparaît, on sait ce qu'il dit. La fin apporte une information nouvelle qui change le sens du début.
 Prénoms possibles, si l'époque et le pays le permettent : {', '.join(random.sample(NAMES, 8))}. N'utilise aucune personne réelle.""", _schema(), temperature=.9, check=ctx.check)
-    return rename(llm.ask_json(system, f"""Voici le projet d'une histoire de {brief['duration']} secondes pour la demande « {brief['prompt']} » :
+    b = rename(llm.ask_json(system, f"""Voici le projet d'une histoire de {brief['duration']} secondes pour la demande « {brief['prompt']} » :
 
 {text(first)}
 
 Relis-le en scripte sévère : effet sans cause, personnage qui sait ce qu'il ne peut pas savoir, règle violée, horaire ou lieu impossible, indice sans résolution, fin qui ne répond pas à la promesse, fin qui demande une explication, dernière phrase qui ne dit pas la fin ou qui n'est qu'une formule, mystère jamais identifié, trop d'événements pour la durée, événement abstrait que l'on ne peut ni filmer ni raconter en une phrase.
 Rends le projet entier, corrigé. Ce qui tient déjà reste identique.""", _schema(), temperature=.3, check=ctx.check))
+    b["derniere_phrase"] = last_words(system, b, ctx) or b["derniere_phrase"]
+    return b
+
+
+_FORMULA = re.compile(r"\b(?:destin|vivants?|les morts|disparus|l'oubli|éternel\w*|le monde|l'âme|le silence|seulement|la vérité|à jamais)\b", re.I)
+
+
+def last_words(system, b, ctx) -> str:
+    """La phrase de fin, écrite à part : seule, elle doit dire qui, et ce qui lui est arrivé. Une belle formule ne raconte rien."""
+    from .script import S, _arr, _obj
+    from .verite import _flat
+    names = {_flat(p["nom"]).split()[0] for p in b["personnages"] if _flat(p["nom"])}
+    end = {w for w in _flat(b["fin"]).split() if len(w) > 3}
+    got = llm.ask_json(system, f"""Fin de l'histoire, telle qu'elle arrive : « {b['fin']} »
+Question du début : « {b['promesse']} »
+Personnages : {' ; '.join(p['nom'] + ', ' + p['role'] for p in b['personnages'])}
+
+Écris 4 façons différentes de dire cette fin, pour la voix du narrateur, 8 à 18 mots chacune. Chaque phrase raconte un fait à quelqu'un qui n'a rien lu : QUI (un prénom ou un lien : « son frère »), CE QUI LUI EST ARRIVÉ, avec un détail précis (un lieu, un objet, une durée). Verbe d'action, mots de tous les jours.
+Bon : « Son frère était là depuis dix ans, enfermé derrière le mur de la lanterne. » Mauvais : « Le phare ne guide pas les vivants, il garde les morts. »""", _obj(phrases=_arr(S, 4, 4)), temperature=.7, check=ctx.check)["phrases"]
+
+    def worth(t):
+        w = set(_flat(t).split())
+        return len(w & end) + 2 * bool(w & names) + 2 * bool(re.search(r"\b(?:son|sa|ses) \w+", t, re.I)) - 4 * len(_FORMULA.findall(t)) - 3 * (not 6 <= len(t.split()) <= 22)
+    return max((t.strip(" «»\"") for t in got if t.strip()), key=worth, default="")
 
 
 def text(b) -> str:
@@ -66,7 +91,6 @@ def part(b, k, n) -> str:
 def rename(b) -> dict:
     """Remplace un prénom usé dans tout le projet."""
     import json
-    import re
     t = json.dumps(b, ensure_ascii=False)
     free = [n for n in random.sample(NAMES, len(NAMES)) if n not in t]
     for p in b["personnages"]:
@@ -111,6 +135,7 @@ Ce que le spectateur a compris :
         if not miss:
             return True
         if tour == 2:
+            b["flou"] = [ev[k]["evenement"] if k < len(ev) else f"la fin : {b['fin']}" for k in miss][:3]
             return False
         fix = llm.ask_json(system, f"""Projet de l'histoire :
 {text(b)}

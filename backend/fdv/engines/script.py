@@ -311,7 +311,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         script["facts"] = [{"text": f["text"], "source": f["source"]} for f in found]
     if story:
         script["story"] = story
-        notes = ([] if clear else ["L'histoire reste difficile à suivre pour quelqu'un qui la découvre : relis le scénario avant de continuer."]) + [f"À relire, contradiction possible. {x}" for x in fiction.check(system, story, scenes, chars, ctx)]
+        notes = ([] if clear else ["Un spectateur risque de ne pas comprendre : " + " ; ".join(x.strip().rstrip(".") for x in story.pop("flou", [])) + ". Relis ces plans avant de continuer."]) + [f"À relire, contradiction possible. {x}" for x in fiction.check(system, story, scenes, chars, ctx)]
     if not true:
         _cover(system, intent, scenes, ctx)
         scenes = _short(scenes)
