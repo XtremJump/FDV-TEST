@@ -327,6 +327,12 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     verite.match_images(system, scenes, ctx, src if true else "\n".join(story["regles"] + story["lieux"]) if story else "")
     for sc in scenes:
         _framing(sc)
+    called = {c["id"]: c["name"] for c in chars}
+    for sc in scenes:      # dernier filet, quelle que soit l'étape qui a écrit la ligne
+        for k in ("narration", "visual", "motion_prompt"):
+            sc[k] = fiction.bare(sc[k])
+        for l in sc["dialogue"]:
+            l["text"] = fiction.bare(l["text"], called.get(l["who"], ""))
     for sc in scenes:
         _still_empty(sc)
     if not factual:

@@ -146,11 +146,20 @@ Texte actuel, ligne par ligne :
 Un spectateur n'a pas compris : {' ; '.join(ev[k]['evenement'] if k < len(ev) else 'la fin, ' + b['fin'] for k in miss)}
 Réécris les {len(rows)} lignes, dans le même ordre, pour que toute l'histoire soit claire : chaque plan raconte un fait précis, le dernier raconte la fin. Remplace les phrases d'atmosphère par ce qui arrive.
 {f"Narration et dialogues : environ {words} mots en tout, une ou deux phrases par ligne." if words else "Longueur proche de l'actuelle, une ou deux phrases courtes par ligne."} Français pour les paroles, anglais pour IMAGE, sans étiquette. L'image montre l'action racontée.""", _obj(lignes=_arr(S, len(rows), len(rows))), temperature=.5, check=ctx.check)["lignes"]
-        for (k, x, key, _), new in zip(rows, fix):
+        for (k, x, key, who), new in zip(rows, fix):
+            new = bare(new, who)
             if new.strip():
                 scenes[k]["moved"] = scenes[k].get("moved") or new.strip() != x[key]
                 scenes[k]["sounds_old"] = scenes[k].get("sounds_old") or key == "visual" and new.strip() != x[key]
                 x[key] = new.strip()
+
+
+def bare(text, *names) -> str:
+    """Retire l'étiquette que le modèle recopie devant sa ligne (« 0. [plan 1] NARRATION : ») : la voix la lirait."""
+    tags = "|".join(re.escape(n) for n in ("NARRATION", "NARRATEUR", "PERSONNAGE", "IMAGE", "VISUAL", "MOUVEMENT", *names) if n)
+    out = re.sub(r"^\s*\d+\s*[.)]\s+(?=\S)", "", text) if re.match(rf"\s*\d+\s*[.)]\s*(?:\[plan|(?:{tags})\s*:)", text) else text
+    out = re.sub(r"^\s*\[plan \d+\]\s*", "", out, flags=re.I)
+    return re.sub(rf"^\s*(?:{tags})(?:\s*\([^)]*\))?\s*:\s*", "", out).strip()
 
 
 def _rows(scenes, chars):
@@ -184,8 +193,8 @@ Pour chacune : le numéro de la ligne à corriger, le problème en une phrase, e
         for e in r["erreurs"]:
             if not 0 <= e["ligne"] < len(rows):
                 continue
-            k, x, key, _ = rows[e["ligne"]]
-            new = e["texte"].strip()
+            k, x, key, who = rows[e["ligne"]]
+            new = bare(e["texte"], who)
             left.append(f"Plan {k + 1} : {e['probleme']}")
             if new and new != x[key] and len(new) < 2.5 * len(x[key]) + 60:
                 if key == "visual":

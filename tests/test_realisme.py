@@ -739,3 +739,10 @@ def test_homme_sans_tete_et_fermeture_eclair(monkeypatch):
     base.update(headless=0)
     controle._place(r, "", [], 0, period=" 2020, France")
     assert not r["defects"]
+
+
+def test_etiquette_recopiee_jamais_lue():
+    b = script.fiction.bare
+    assert b("0. NARRATION: Huguette frotte la lentille.") == b("3. [plan 4] NARRATION : Huguette frotte la lentille.") == "Huguette frotte la lentille."
+    assert b("12. [plan 5] Marc : Non.", "Marc") == b("Marc (en colère) : Non.", "Marc") == "Non."
+    assert b("1912. Le navire part.") == "1912. Le navire part." and b("Il dit : non.") == "Il dit : non." and b("Marc : Non.") == "Marc : Non."
