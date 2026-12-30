@@ -6,7 +6,7 @@ import re
 import socket
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
@@ -193,6 +193,27 @@ def feed(body: bytes) -> list[dict]:
     return [x for x in out if x["title"] and x["url"]]
 
 
+def headlines(science=False, check=None, most=60) -> list[dict]:
+    """Titres des derniers jours, les plus repris d'abord. Sert quand la demande est « une actualité », sans dire laquelle."""
+    web, got = Web(check), []
+    oldest = (datetime.now(timezone.utc) - timedelta(days=31 if science else 7)).strftime("%Y-%m-%d")
+    for u in FEEDS["science"] if science else FEEDS["presse"]:
+        try:
+            for x in feed(web.get(u)[1])[:25]:
+                if x["date"] >= oldest:
+                    got.append({**x, "site": (urlsplit(x["url"]).hostname or "").removeprefix("www.")})
+        except (httpx.HTTPError, ET.ParseError):
+            continue
+    marks = [words(x["title"]) for x in got]
+    for x, m in zip(got, marks):
+        x["sites"] = 1 + len({o["site"] for o, n in zip(got, marks) if o["site"] != x["site"] and len(m & n) >= min(3, max(2, len(m) // 2))})
+    # une entrée par site à tour de rôle, sinon le premier flux remplit la liste
+    turn = {}
+    for x in got:
+        x["turn"] = turn[x["site"]] = turn.get(x["site"], 0) + 1
+    return sorted(got, key=lambda x: (-x["sites"], x["turn"]))[:most]
+
+
 def news(web, plan, focus, want=4) -> list[dict]:
     """Presse : flux du jour, puis archives des trois derniers mois. Une seule page par site, pour recouper des rédactions différentes."""
     found = []
@@ -216,6 +237,8 @@ def news(web, plan, focus, want=4) -> list[dict]:
             pass
         web.check()
         time.sleep(5.5)      # ce service gratuit demande une recherche toutes les cinq secondes au plus
+    if plan.get("lead"):       # l'article choisi passe en premier
+        found = [(99, plan["lead"])] + [t for t in found if t[1]["url"] != plan["lead"]["url"]]
     out, sites = [], set()
     for _, x in sorted(found, key=lambda t: -t[0]):
         site = (urlsplit(x["url"]).hostname or "").removeprefix("www.")
@@ -281,7 +304,7 @@ def collect(plan, links=(), check=None) -> tuple[list[dict], list[str]]:
     if plan["recent"]:
         got = news(web, plan, focus)
         out, online = out + got, online or bool(got)
-    if plan["domaine"] == "science":
+    if plan["domaine"] == "science" and not plan.get("lead"):       # sujet d'actualité : une étude au nom voisin parlerait d'autre chose
         got = papers(web, plan, 2 if plan["recent"] else 3)
         out, online = out + got, online or bool(got)
     if not online:

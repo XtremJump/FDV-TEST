@@ -296,3 +296,51 @@ def test_plan_long_separe_avec_ses_preuves():
     s.update(proofs=[{"text": un, "source": "S1", "quote": "q"}, {"text": deux, "source": "S2", "quote": "r"}], cleared=[un, deux], planned=[])
     a, b = verite.split([s])
     assert [p["text"] for p in a["proofs"]] == [un] and b["sources"] == ["S2"] and a["moved"] and b["moved"] and "planned" not in b
+
+
+def test_actualite_sans_sujet_part_des_vrais_titres(monkeypatch):
+    head = {"title": "Des forêts sous la glace", "text": "Antarctique", "url": "https://x.fr/1", "date": "2026-12-18", "site": "x.fr", "sites": 1}
+    asked, seen = [], {}
+
+    def ask(system, user, schema, **_):
+        asked.append(user)
+        if "numero" in schema["properties"]:
+            return {"numero": 0, "sujet": "Des fossiles de forêts sont trouvés sous la glace."}
+        return {"fr": ["Antarctique"], "en": ["antarctic forest"], "mots": ["glace"], "domaine": "science", "recent": len(asked) == 1, "ouvert": len(asked) == 1}
+    monkeypatch.setattr(llm, "ask_json", ask)
+    monkeypatch.setattr(enquete, "headlines", lambda science, check: [head])
+    monkeypatch.setattr(enquete, "collect", lambda p, l, c: (seen.update(p) or [{**SRC[0], "text": "t"}], []))
+    b = {"prompt": "Une actu science", "type": "actualite"}
+    verite.investigate(b, Ctx)
+    assert seen["lead"]["url"] == head["url"] and seen["recent"] and "Des fossiles de forêts" in b["prompt"]
+
+
+def test_conditionnel_de_la_source_respecte(monkeypatch):
+    assert all(verite.conditional(t) for t in ("cet écosystème stockerait 50 tonnes", "ils pourraient", "il serait mort", "cela permettrait", "elle aurait", "il viendrait", "researchers say it may help"))
+    assert not any(verite.conditional(t) for t in ("il montrait la carte", "un extrait", "le navire se retirait", "il entrait", "elle respirait", "il ouvrait", "le portrait", "ils espéraient"))
+    q = [{"source": "S1", "quote": "cet écosystème stockerait environ 50 000 tonnes de carbone chaque année"}]
+    assert verite.overstated("Il stocke 50 000 tonnes de carbone.", q) and not verite.overstated("Il stockerait 50 000 tonnes.", q) and not verite.overstated("Il stocke, selon les chercheurs, 50 000 tonnes.", q)
+    f = [{"id": "F1", "text": "x", "source": "S1", "quote": q[0]["quote"]}]
+
+    def ask(system, user, schema, **_):
+        if "phrase" in schema["properties"]:
+            return {"phrase": "Il stockerait 50 000 tonnes de carbone."}
+        return {"verdicts": [{"index": 0, "statut": "prouve", "preuves": ["F1"], "correction": ""}]}
+    monkeypatch.setattr(llm, "ask_json", ask)
+    v = verite.verify(["Il stocke 50 000 tonnes de carbone."], [{**SRC[0], "text": q[0]["quote"]}], Ctx, f)[0]
+    assert not v["ok"] and v["fix"].startswith("Il stockerait")
+
+
+def test_recit_trop_long_raccourci_sans_perdre_l_essentiel(monkeypatch):
+    s = [script.new_scene(narration=" ".join([f"mot{k}"] * 20)) for k in range(5)]
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"ordre": [4, 2, 1, 3, 0]})
+    out = verite.trim(s, 70, {"prompt": "p"}, Ctx)
+    assert out == [s[0], s[1], s[3]] or out == [s[0], s[1], s[2], s[3]]
+    assert verite.trim(s[:3], 70, {"prompt": "p"}, Ctx) == s[:3]
+
+
+def test_une_seule_redaction_un_seul_avertissement():
+    s = [script.new_scene(narration="a") for _ in range(4)]
+    for x in s:
+        x["checks"] = ["Rapporté par une seule rédaction : « a »"]
+    assert len(verite.lone(s)) == 1 and not any(x["checks"] for x in s)
