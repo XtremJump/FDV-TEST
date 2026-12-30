@@ -220,11 +220,11 @@ def test_histoire_reprise_jusqu_a_etre_comprise(monkeypatch):
             return {"resume": "", "fin": "", "pas_compris": ""}
         if "manque" in p:
             return {"manque": manque.pop(0)}
-        return {"lignes": ["Odile demande l'heure. Le phare s'éteint.", "A dark lighthouse"]}
+        return {"plans": [{"narration": "NARRATION : Odile demande l'heure. Le phare s'éteint.", "repliques": [], "image": "A tall dark lighthouse at night", "mouvement": "rain"}]}
     monkeypatch.setattr(llm, "ask_json", ask)
     s = [script.new_scene(narration="Le vent hurle.", visual="A storm")]
     assert fiction.understood("s", b, s, [], Ctx) and not manque
-    assert s[0]["narration"].startswith("Odile") and s[0]["visual"] == "A dark lighthouse"
+    assert s[0]["narration"].startswith("Odile") and s[0]["visual"] == "A tall dark lighthouse at night" and s[0]["motion_prompt"] == "rain"
 
 
 def test_prenoms_uses_remplaces():
@@ -422,7 +422,7 @@ def test_citation_d_un_seul_tenant():
 
 def test_histoire_resserree_a_la_duree(monkeypatch):
     s = [script.new_scene(narration="mot " * 20, visual="a") for _ in range(6)]
-    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"lignes": ["NARRATION : Sidonie allume la lampe."] * 6})
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"plans": [{"narration": "NARRATION : Sidonie allume la lampe.", "repliques": [], "image": f"A woman lights lamp number {k}", "mouvement": "m"} for k in range(6)]})
     fiction.condense("s", {}, s, [], 70, Ctx)
     assert all(x["narration"] == "Sidonie allume la lampe." for x in s)
 
@@ -431,3 +431,33 @@ def test_sources_du_lieu_et_du_sujet_gardees(monkeypatch):
     got = [{"title": t, "site": "W", "date": "", "text": "x", "kind": "encyclopedie", "frame": f} for t, f in (("Guerre des Gaules", 0), ("Gaulois (peuples)", 0), ("Gaule romaine", 0), ("Oppidum", 1))]
     monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"keep": [0]})
     assert [s["title"] for s in verite.select({"prompt": "p", "_subject": "Gaulois"}, got, Ctx)] == ["Guerre des Gaules", "Oppidum", "Gaulois (peuples)"]
+
+
+def test_fin_deja_dite_remplacee_sans_repetition():
+    b = {"derniere_phrase": "La lumière dessine sur le mur la silhouette de son frère Loïc, mort en mer."}
+    s = [script.new_scene(narration="Garance pleure. L'éclat dessine sur le mur le frère mort en mer.")]
+    fiction.close(b, s)
+    assert s[0]["narration"] == "Garance pleure. " + b["derniere_phrase"]
+
+
+def test_une_question_est_dite_a_l_image(monkeypatch):
+    chars, b = [{"id": "a", "name": "Garance", "voice": "femme"}], {"promesse": "p", "regles": [], "personnages": [], "lieux": [], "chronologie": [], "indices": [], "fin": "f"}
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"plan": 2, "qui": "Garance", "replique": "« Loïc, où es-tu ? »", "image": "One woman faces the lamp, speaking softly"})
+    s = [script.new_scene(narration=f"Phrase {k}.") for k in range(3)]
+    fiction.speak("s", {"prompt": "Une gardienne dont la lumière répond à ses questions"}, b, s, chars, Ctx)
+    assert s[1]["dialogue"][0]["text"] == "Loïc, où es-tu ?" and not s[1]["narration"] and s[1]["characters"] == ["a"]
+    muet = [script.new_scene(narration="x") for _ in range(3)]
+    fiction.speak("s", {"prompt": "Un renard traverse la forêt"}, b, muet, chars, Ctx)
+    assert not any(x["dialogue"] for x in muet)
+
+
+def test_catastrophe_cause_et_bilan_obligatoires(monkeypatch):
+    f = [{"id": "F1", "text": "Le navire quitte Southampton.", "quote": "q1", "source": "S1", "role": "autre"}, {"id": "F2", "text": "Le navire heurte un iceberg.", "quote": "q2", "source": "S1", "role": "cause"},
+         {"id": "F3", "text": "Près de 1 500 personnes périssent.", "quote": "q3", "source": "S1", "role": "bilan"}, {"id": "F4", "text": "Il fait froid.", "quote": "q4", "source": "S1"}]
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"plans": [{"faits": ["F1"], "image": ""}, {"faits": ["F4"], "image": ""}]})
+    o = verite.outline("s", {"prompt": "p", "_drama": True}, f, 2, Ctx)
+    assert {x["id"] for p in o for x in p["faits"]} == {"F1", "F2", "F3", "F4"}
+    s = [script.new_scene(narration="Le navire quitte Southampton."), script.new_scene(narration="La nuit tombe.")]
+    out = verite.essential(s, f, {"_drama": True})
+    assert [x["narration"] for x in out] == ["Le navire quitte Southampton.", "Le navire heurte un iceberg.", "La nuit tombe.", "Près de 1 500 personnes périssent."]
+    assert verite.essential(out, f, {"_drama": True}) == out and verite.essential(s, f, {}) == s

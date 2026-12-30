@@ -309,6 +309,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     if story:
         if brief["type"] not in ("musical", "film"):
             fiction.condense(system, story, scenes, chars, int(total * WORDS_PER_SECOND * .95), ctx)
+            fiction.speak(system, brief, story, scenes, chars, ctx)
         fiction.close(story, scenes)
     _polish(brief, scenes, ctx)
     if factual:
@@ -326,6 +327,9 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     if not true:
         _cover(system, intent, scenes, ctx)
         scenes = _short(scenes)
+    if story:
+        for sc in scenes:
+            sc["moved"] = True          # chaque image est relue avec SA phrase
     verite.match_images(system, scenes, ctx, src if true else "\n".join(story["regles"] + story["lieux"]) if story else "")
     for sc in scenes:
         _framing(sc)
@@ -348,7 +352,10 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         _title(system, script, scenes, ctx)
     scenes = _short(_one_speaker(scenes, chars))
     for sc in scenes:
-        for k in ("moved", "twin", "planned"):
+        for x, k in [(sc, "narration")] + [(l, "text") for l in sc["dialogue"]]:      # sans point, la voix enchaîne sur la phrase suivante
+            if re.search(r"\w$", x[k].strip()):
+                x[k] = x[k].strip() + "."
+        for k in ("moved", "twin", "planned", "must"):
             sc.pop(k, None)
     cinema.direct(scenes, places)
     script["notes"] = notes
