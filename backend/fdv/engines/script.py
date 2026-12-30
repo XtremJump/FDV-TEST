@@ -220,7 +220,7 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
                              places=_arr(_obj(name=S, look=S, light=S, inside={"type": "boolean"}), hi=6),
                              chapters=_arr(_obj(title=S, summary=S, seconds=I), n_ch, n_ch), facts=_arr(_obj(text=S, source=S), hi=14)), check=ctx.check)
     ids = {s["id"] for s in sources}
-    chars = [{"id": new_id(), "name": c["name"], "look": c["look"], "voice": v} for c, v in zip(plan["characters"], cast([c["voice"] for c in plan["characters"]], brief["voice"]))]
+    chars = [{"id": new_id(), "name": c["name"], "look": c["look"], "voice": v} for c, v in zip(plan["characters"], cast([_gender(c["voice"], c["look"]) for c in plan["characters"]], brief["voice"]))]
     when = intent.get("epoque", "").strip()[:60]       # sans l'époque, une ferme de 1920 reçoit une baie vitrée et un robinet moderne
     places = [{"id": new_id(), **p, "look": p["look"].strip().rstrip(".") + (f". Period: {when}, only objects, windows and fittings of that time" if when else "")} for p in plan["places"]]
     # Personnages et décors choisis d'avance dans la bibliothèque : ils gardent leur image et leur voix.
@@ -316,6 +316,8 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         _framing(sc)
     for sc in scenes:
         _still_empty(sc)
+    if not factual:
+        _quotes(scenes, chars)
     _seen(scenes, chars)
     _same_hour(scenes)
     scenes = _short(_one_speaker(scenes, chars))
@@ -460,6 +462,29 @@ Si la demande montre des gens qui se parlent, au moins deux plans sur trois sont
 """
 _CAST = {"homme": ["homme-documentaire", "homme-dynamique", "homme-grave"], "femme": ["femme", "femme-documentaire", "journaliste"], "homme âgé": ["homme-conteur", "homme-grave"],
          "femme âgée": ["femme-conteuse", "femme-grave"], "jeune homme": ["homme-jeune", "homme-dynamique"], "jeune femme": ["femme-jeune", "tiktok"]}
+
+
+def _gender(kind, look) -> str:
+    """Le portrait fait foi : le modèle a donné une voix d'homme à une gardienne de phare."""
+    she, he = (re.search(p, look, re.I) for p in (r"\b(?:wom[ae]n|female|girl|lady|mother|daughter|sister)\b", r"\b(?:m[ae]n|male|boy|gentleman|father|son|brother)\b"))
+    if bool(she) == bool(he) or bool(she) == ("femme" in kind):
+        return kind
+    return kind.replace("femme", "homme").replace("âgée", "âgé") if he else {"homme": "femme", "homme âgé": "femme âgée", "jeune homme": "jeune femme"}[kind]
+
+
+def _quotes(scenes, chars):
+    """Paroles citées dans la narration (« Elle murmure : « Qui es-tu ? » ») : le personnage visible les dit lui-même, avec sa voix et ses lèvres."""
+    ids = {c["id"] for c in chars}
+    for s in scenes:
+        said = re.search(r":\s*«\s*([^»]+?)\s*»\s*$", s["narration"])
+        if said and not s["dialogue"] and len(s["characters"]) == 1 and s["characters"][0] in ids:
+            s["dialogue"] = [{"who": s["characters"][0], "text": said[1], "emotion": s["emotion"]}]
+            before = sentences(s["narration"][:said.start()])
+            s["narration"] = ""
+            if len(before) > 1:      # ce qui précède la réplique reste au narrateur, dans le plan d'avant s'il y en a un
+                k = scenes.index(s)
+                if k and not scenes[k - 1]["dialogue"]:
+                    scenes[k - 1]["narration"] = " ".join([scenes[k - 1]["narration"], *before[:-1]]).strip()
 
 
 def cast(kinds, narrator) -> list[str]:

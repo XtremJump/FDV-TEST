@@ -683,3 +683,14 @@ def test_pas_de_morceau_parle_pour_un_silence():
     pipeline.breathe(d)
     for s, p in zip(d["scenes"][:-1], render.layout(d)):
         assert s["tail"] > .5 and pipeline.talk_parts(p["duration"]) == 2, (s["tail"], p["duration"])
+
+
+def test_voix_selon_le_portrait_et_paroles_dites_par_le_personnage():
+    assert script._gender("homme", "a 40 year old woman, grey eyes") == "femme" and script._gender("jeune femme", "young man, black hair") == "jeune homme"
+    assert script._gender("homme âgé", "old man") == "homme âgé" and script._gender("femme", "weathered lighthouse keeper") == "femme"
+    c = [{"id": "a", "name": "Sidonie"}]
+    sc = [script.new_scene(narration="La tempête secoue la tour."), script.new_scene(narration="La lampe baisse. Elle murmure dans le noir : « Qui es-tu ? »", characters=["a"], emotion="peur"),
+          script.new_scene(narration="On lit : « Danger »")]
+    script._quotes(sc, c)
+    assert sc[0]["narration"] == "La tempête secoue la tour. La lampe baisse." and sc[1]["narration"] == ""
+    assert sc[1]["dialogue"] == [{"who": "a", "text": "Qui es-tu ?", "emotion": "peur"}] and not sc[2]["dialogue"]
