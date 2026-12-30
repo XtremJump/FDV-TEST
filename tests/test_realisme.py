@@ -730,15 +730,26 @@ def test_exigence_ajoutee_sans_perdre_l_action(monkeypatch):
 
 def test_homme_sans_tete_et_fermeture_eclair(monkeypatch):
     """Vus sur le PC et notés 8,8 puis 10."""
-    base = {"trees": "", "ground": "", "walls": "", "climate": "invisible", "second": "invisible", "people": 2, "headless": 1, "fittings": "apron with a zipper"}
-    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: {"real": True} if "evidence" in str(a) else dict(base))
+    base = {"trees": "", "ground": "", "walls": "", "climate": "invisible", "second": "invisible", "people": 2, "zip": False, "fittings": ""}
+
+    def kinds(period, **kw):
+        monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: {**base, **kw})
+        r = {"defects": [], "fix": "", "subjects": []}
+        controle._place(r, "", [], 0, period=period)
+        return [(d["kind"], d["severity"]) for d in r["defects"]]
+    assert kinds(" 1920, France", zip=True) == [("epoque", 3)] and kinds(" 1920, France", fittings="a plastic tap") == [("epoque", 2)]
+    assert not kinds(" 1920, France", fittings="no visible buttons, laces, or zippers") and not kinds(" 2020, France", zip=True)
+    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, images, **k: {"persons": "", "covered": images == ["droite"]})
     r = {"defects": [], "fix": "", "subjects": []}
-    controle._place(r, "", [], 0, period=" 1920, France")
-    assert {d["kind"] for d in r["defects"]} == {"visage", "epoque"}
-    r = {"defects": [], "fix": "", "subjects": []}
-    base.update(headless=0)
-    controle._place(r, "", [], 0, period=" 2020, France")
-    assert not r["defects"]
+    controle._heads(r, ["gauche", "droite"])
+    assert controle.score({**r, "matches": True, "realism": 9}, strict=True) < controle.PASS
+
+
+def test_eclair_retire_avec_sa_lumiere():
+    f = script._calm_sky
+    assert f("Marc stands by the table. A lightning flash, illuminating the rustic kitchen with a cold, blue light.") == "Marc stands by the table. Heavy rain outside."
+    assert f("Marc stands, lightning flashes outside.") == "Marc stands." and f("A quiet room, oil lamp.") == "A quiet room, oil lamp."
+    assert "man" in f("Lightning strikes as the man turns.") and "ightning" not in f("Lightning strikes as the man turns.")
 
 
 def test_etiquette_recopiee_jamais_lue():

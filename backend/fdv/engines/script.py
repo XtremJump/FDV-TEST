@@ -273,7 +273,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
 « nature » : « fait » si la narration affirme quelque chose d'attesté par une source (donne alors son identifiant dans sources), « reconstitution » si la scène est imaginée d'après l'époque, « fiction » sinon.
 « emotion » : le ton du narrateur, pas ce que ressentent les personnages. Dans un documentaire ou un reportage : le plus souvent « neutre », parfois « grave », « mysterieux » ou « emerveille ». Garde le même ton sur plusieurs plans.
 « ambience » : le fond sonore réel du lieu montré ({', '.join(f'{k} = {v}' for k, v in AMBIENCES.items())}). « aucune » si rien ne convient.
-{TALK if talk else ''}« visual » : précise le nombre exact de sujets (« one single adult », « a group of five ») et où chacun se trouve. Une seule action, simple et possible. Le cadrage se dit seulement dans « shot », pas ici. Une seule scène continue, jamais d'écran partagé ni de montage de plusieurs images.
+{TALK if talk else ''}« visual » : précise le nombre exact de sujets (« one single adult », « a group of five ») et où chacun se trouve. Une seule action, simple et possible. Les vêtements d'un personnage sont déjà dans sa fiche : n'en décris pas d'autres. Le cadrage se dit seulement dans « shot », pas ici. Une seule scène continue, jamais d'écran partagé ni de montage de plusieurs images.
 « transition » mène au plan suivant : le plus souvent « coupe », « fondu » entre deux idées, « noir » en fin de partie. Varie les cadrages et les mouvements. Chaque plan montre un sujet différent (un paysage, un visage, un geste, un objet, un animal) : le décor étant déjà décrit, ne le répète pas dans « visual »."""
             res = llm.ask_json(system, ask, _obj(shots=_arr(shot_schema, count, count)), check=ctx.check)["shots"]
             got = _spoken(res)
@@ -332,7 +332,9 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         for k in ("narration", "visual", "motion_prompt"):
             sc[k] = fiction.bare(sc[k])
         for l in sc["dialogue"]:
-            l["text"] = fiction.bare(l["text"], called.get(l["who"], ""))
+            l["text"] = re.sub(r"\s*(?:\.\.\.|…)\s*—\s*$", "...", fiction.bare(l["text"], called.get(l["who"], "")))
+        # Une voix générée comme un bruit ajouterait un inconnu dans la scène.
+        sc["sounds"] = [x for x in sc["sounds"] if not re.search(r"\bvoices?\b|whisper|\bspee(?:ch|k)|\bspeaking|\btalking|\bsinging|narrat", x["what"], re.I)]
     for sc in scenes:
         _still_empty(sc)
     if not factual:
@@ -461,12 +463,34 @@ def _same_hour(scenes):
 _BOLT = r"(?:(?:an?|the|sudden|bright|distant|occasional|brief|harsh|flickering|strong) )*(?:(?:flash(?:es)?|bolts?|streaks?|strikes?|glow) of lightning|lightning(?: (?:flash(?:es)?|bolts?|strikes?|strike|streaks?|glow))?)"
 
 
+def _calm_sky(text) -> str:
+    out = []
+    for t in re.split(r"(?<=[.!?;])\s+", text):
+        if not re.search(_BOLT, t, re.I):
+            out.append(t)
+            continue
+        keep, lit = [], 0
+        for c in re.split(r",\s*", t.rstrip(".!?;")):
+            bolt = re.search(_BOLT, c, re.I)
+            if bolt and (re.search(_WHO, c, re.I) or re.search(r"\b(?!(?:Lightning|Flash|Bright|Sudden|Distant|Heavy|Brief|Strong|Outside|The|An?)\b)[A-Z][a-z]+", c)):
+                keep.append(re.sub(_BOLT, "pale light" if re.search("illuminat|light(?:s|ing) up|cast", c, re.I) else "heavy rain", c, flags=re.I))      # la proposition parle aussi de quelqu'un
+            elif bolt:
+                lit = 1
+            elif lit == 1 and re.match(r"(?:and )?\w+ing\b", c) or lit == 2 and len(c.split()) <= 3:
+                lit = 2      # « …, illuminating the kitchen with a cold, blue light » part avec l'éclair
+            else:
+                lit = 0
+                keep.append(c)
+        out.append((", ".join(keep) or "Heavy rain outside") + ".")
+    return " ".join(out).strip()
+
+
 def _no_bolt(brief, script, scenes):
     """Un éclair peint dans une image reste allumé pendant tout le plan. L'orage se voit à la pluie et s'entend au tonnerre."""
     if re.search(r"\béclairs?\b|\bfoudre\b", brief["prompt"], re.I):
         return
     for x, k in [(p, k) for p in script["places"] for k in ("look", "light")] + [(s, k) for s in scenes for k in ("visual", "light", "motion_prompt")] + [(script, "look")]:
-        x[k] = re.sub(_BOLT, "heavy rain", x.get(k) or "", flags=re.I)
+        x[k] = _calm_sky(x.get(k) or "")
 
 
 _SLOGANS = r"\bsang\b.*\b(?:terre|sol|race)\b|\b(?:terre|sol|race)\b.*\bsang\b|travail,? famille|travail rend libre|un peuple,? un|espace vital|solution finale|\breich\b|suprématie|grand remplacement"
@@ -517,7 +541,7 @@ def _one_speaker(scenes, chars=()):
 
 TALK = """« dialogue » : ce que disent les personnages à l'image, phrases courtes et parlées, avec hésitations ou silences (« ... ») quand la situation le veut. Un seul personnage parle à la fois.
 Une phrase coupée par l'autre finit par « — ». Le personnage qui parle est dans « characters », visible de face ou de trois quarts. Un plan dialogué a une narration vide : l'image et les voix suffisent.
-Si la demande montre des gens qui se parlent, au moins deux plans sur trois sont dialogués, chacun répond à l'autre, et la narration ne commente pas ce qu'on voit déjà.
+Si la demande montre des gens qui se parlent, au moins deux plans sur trois sont dialogués, chacun répond à l'autre, la première réplique nomme ce qui les oppose ou les réunit (un héritage, un départ, un secret), et la narration ne commente pas ce qu'on voit déjà.
 """
 _CAST = {"homme": ["homme-documentaire", "homme-dynamique", "homme-grave"], "femme": ["femme", "femme-documentaire", "journaliste"], "homme âgé": ["homme-conteur", "homme-grave"],
          "femme âgée": ["femme-conteuse", "femme-grave"], "jeune homme": ["homme-jeune", "homme-dynamique"], "jeune femme": ["femme-jeune", "tiktok"]}

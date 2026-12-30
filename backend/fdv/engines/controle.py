@@ -132,7 +132,7 @@ _PLACE = """You are a geographer and botanist. Look only at the plants, soil and
 "trees": the trees and plants that you really see. "ground": colour and nature of the soil. "walls": building materials.
 "climate": the climate zone where such a landscape exists. "second": another possible zone, or the same one.
 "people": number of persons or large animals in the foreground or middle distance. Do not count tiny or blurred silhouettes far away.
-"headless": number of persons whose chest and shoulders are inside the picture while their head cannot be seen at all, because something covers it or because it is missing. A head seen from behind is a head.
+"zip": true if you see a zip fastener on a garment.
 "fittings": how the clothes are closed (buttons, laces, zip...), and the taps, lamps, sockets and small objects of the room, as you see them."""
 _MODERN = r"\bzip\w*|velcro|plastic|polyester|\bnylon|power outlet|electrical? (?:socket|outlet)|sneakers?|smartphone|\bled\b|wrist ?watch|fluorescent|television"
 _OLD = r"\b(?:[1-9]\d{2}|1[0-8]\d{2}|19[0-2]\d)\b|avant (?:J|notre)|\bav\. ?J|antiqu|médiév|moyen[- ]âge|gaul|romain|préhist|napol"
@@ -142,17 +142,20 @@ def _place(r, view, climates, asked, check=None, period=""):
     """Le lieu et le nombre de sujets sont regardés à part, sans dire au modèle ce qu'on attend : sinon il répond ce qu'on espère. La comparaison est faite ici."""
     from .script import I, S, _enum, _obj
     zones = [k for k in CLIMATES if k not in ("espace", "mer") or k in climates]      # sinon un village poussiéreux devient « espace »
-    p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(zones), second=_enum(zones), people=I, headless=I, fittings=S), temperature=.1, check=check, images=[view])
+    p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(zones), second=_enum(zones), people=I, zip={"type": "boolean"}, fittings=S), temperature=.1, check=check, images=[view])
     if climates and "invisible" != p["climate"] and not {p["climate"], p["second"]} & set(climates):
         r["defects"].append({"kind": "lieu", "where": "", "detail": f"paysage de type {p['climate']}", "severity": 2})
         r["fix"] = ". ".join(x for x in (CLIMATES[climates[0]].split(": ", 1)[-1], r["fix"].strip()) if x)
-    if p.get("headless", 0) > 0 and p["people"] > 1 and _confirm([view], "one person's head cannot be seen although the shoulders are in the picture",
-                                                                "A head turned away, seen from behind, in shadow or out of focus is NORMAL. A close view of hands is NORMAL. Real only if a standing or sitting body has no visible head at all.", check):
-        r["defects"].append({"kind": "visage", "where": "", "detail": "une personne sans tête visible", "severity": 3})
-        r["fix"] = "every person's head is fully visible" + (". " + r["fix"] if r["fix"] else "")
+    old = bool(re.search(_OLD, period, re.I))
     new = re.search(_MODERN, p.get("fittings", ""), re.I)
-    if new and re.search(_OLD, period, re.I) and not re.search(rf"\b(?:no|without|not) (?:\w+ ){{0,2}}{re.escape(new[0])}", p["fittings"], re.I):
-        r["defects"].append({"kind": "epoque", "where": "", "detail": f"détail moderne : {new[0].lower()}", "severity": 2})
+    if old and p.get("zip"):
+        new, severe = ["fermeture éclair"], 3
+    else:      # « no visible buttons, laces, or zippers » : cité pour dire qu'il n'y en a pas
+        severe = 2
+        if new and re.search(rf"\b(?:no|without|not|nor)\b[^.;]*{re.escape(new[0])}", p["fittings"], re.I):
+            new = None
+    if old and new:
+        r["defects"].append({"kind": "epoque", "where": "", "detail": f"détail moderne : {new[0].lower()}", "severity": severe})
         r["fix"] = "clothes closed only with buttons or laces, fittings of the period" + (". " + r["fix"] if r["fix"] else "")
     # Les deux comptes doivent être faux : chacun se trompe parfois seul. Un objet demandé (« one bowl ») n'est pas une personne.
     if 0 < asked <= 8 and p["people"] != asked and len(r.get("subjects", [])) not in (0, asked):
@@ -161,6 +164,20 @@ def _place(r, view, climates, asked, check=None, period=""):
         r["defects"].append({"kind": "sujet", "where": "", "detail": f"{p['people']} au lieu de {asked}", "severity": 3 if asked > 1 or not p["people"] else 1})
         r["fix"] = f"exactly {asked} " + ("people or animals" if asked > 1 else "person or animal") + (". " + r["fix"] if r["fix"] else "")
     return p
+
+
+def _heads(r, halves, check=None):
+    """Tête cachée par une hotte ou une poutre : invisible sur l'image entière, vue à chaque fois sur les moitiés agrandies."""
+    from .script import S, _obj
+    for v in halves:
+        p = llm.ask_json(_SYS, """Look at each person whose shoulders are visible in this picture.
+"persons": for each one, from left to right, say where the forehead and the eyes are, and what is in front of them.
+"covered": true only if an object of the scene (hood, beam, shelf, lamp, furniture) covers the forehead and eyes of a person, or if a body has no head. A person seen from behind, in profile, in shadow, out of focus or cut by the edge of the picture is not covered.""",
+                         _obj(persons=S, covered={"type": "boolean"}), temperature=.1, check=check, images=[v])
+        if p.get("covered"):
+            r["defects"].append({"kind": "visage", "where": "", "detail": "une personne sans tête visible", "severity": 3})
+            r["fix"] = "every person's head and face are fully visible, nothing in front of them" + (". " + r["fix"] if r["fix"] else "")
+            return
 
 
 # --- second avis ---
@@ -216,6 +233,8 @@ def review_image(src, wanted, *, avoid=(), refs=(), climates=(), photo=True, che
             tiles = tiles or [_shot(src, t, f"q{k}", vf=f"crop=iw*0.55:ih*0.55:iw*{x}:ih*{y}") for k, (x, y) in enumerate(((0, 0), (.45, 0), (0, .45), (.45, .45)))]
             if not _confirm(views[:1] + tiles, f"{KINDS[d['kind']]} : {d['where']}, {d['detail']}", "Picture 1 is the whole picture, the others are its four enlarged corners.\n" + _NORMAL[d["kind"]], check):
                 d["severity"] = 1
+        if photo and r["subjects"]:
+            _heads(r, views[1:3], check)
         _place(r, views[0], climates, r.get("asked", 0), check, wanted.partition("Time and place:")[2])
     return {"score": score(r, tech, photo, strict=True), "defects": r["defects"], "fix": r["fix"].strip()[:200], "tech": tech, "seen": r["seen"], "realism": r["realism"], "matches": r["matches"]}
 

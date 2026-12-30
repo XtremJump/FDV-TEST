@@ -182,8 +182,12 @@ def image_sig(doc, s):
 def wanted(doc, s) -> str:
     """Ce que le contrôle doit retrouver dans l'image."""
     people = "; ".join(f"{c['name']}: {c['look']}" for c in doc["script"]["characters"] if c["id"] in s["characters"])
+    return s["visual"] + (f"\nCharacters: {people}" if people else "") + era(doc)
+
+
+def era(doc) -> str:
     intent = doc["script"].get("intent") or {}
-    return s["visual"] + (f"\nCharacters: {people}" if people else "") + (f"\nTime and place: {intent.get('epoque', '')}, {intent.get('lieu', '')}" if intent.get("epoque") else "")
+    return f"\nTime and place: {intent.get('epoque', '')}, {intent.get('lieu', '')}" if intent.get("epoque") else ""
 
 
 def climates(doc, s) -> list:
@@ -513,7 +517,7 @@ def do_place(ctx, pid, lid):
         r = comfy.image(f"wide establishing shot. {look}. {script.STYLES[d['brief']['style']][1]}. {script.REAL if is_photo(d) else ''}. No text.", d["brief"]["format"], at % 100000 + n * 7919, folder(pid) / rel, ctx)
         db.log_generation(pid, None, "décor", r["engine"], r["seconds"], r["vram_mb"], p["name"])
         return rel
-    rel = _best_of(ctx, pid, make, look, 2)
+    rel = _best_of(ctx, pid, make, look + era(d), 2)
     db.edit_project(pid, lambda x: [y.__setitem__("ref", rel) for y in x["script"]["places"] if y["id"] == lid])
 
 
@@ -523,14 +527,16 @@ def do_character(ctx, pid, cid):
     if not c:
         raise UserError("Personnage introuvable.")
     style, at = script.STYLES[d["brief"]["style"]][1], int(time.time())
+    when = (d["script"].get("intent") or {}).get("epoque", "").strip()[:60]
+    worn = f"Clothes made and fastened as in {when}. " if when else ""       # le portrait habille le personnage dans tous les plans
 
     def make(n):
         rel = f"personnages/{cid}-{at}-{n}.png"
-        r = comfy.image(f"Waist-up portrait of one single person: {c['look']}. Facing the viewer, neutral expression, plain grey background, even soft light. {style}. {script.REAL if is_photo(d) else ''}. No text.",
+        r = comfy.image(f"Waist-up portrait of one single person: {c['look']}. {worn}Facing the viewer, neutral expression, plain grey background, even soft light. {style}. {script.REAL if is_photo(d) else ''}. No text.",
                         "4:5", at % 100000 + n * 7919, folder(pid) / rel, ctx)
         db.log_generation(pid, None, "personnage", r["engine"], r["seconds"], r["vram_mb"], c["name"])
         return rel
-    rel = _best_of(ctx, pid, make, f"Portrait of one single person: {c['look']}", 1 if d["brief"]["quality"] == "rapide" else 3)
+    rel = _best_of(ctx, pid, make, f"Portrait of one single person: {c['look']}" + era(d), 1 if d["brief"]["quality"] == "rapide" else 3)
     db.edit_project(pid, lambda x: [y.__setitem__("ref", rel) for y in x["script"]["characters"] if y["id"] == cid])
 
 
