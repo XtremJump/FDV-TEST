@@ -229,7 +229,8 @@ Then "best": the number (1 to {len(files)}) of the one a demanding director woul
 
 
 MOVES = {"apparition": "Quelque chose apparaît ou tombe de nulle part", "physique": "Un objet bouge tout seul ou contre la physique", "fusion": "Un corps ou un objet fond, se divise ou se déforme",
-         "identite": "Une personne change de visage ou de vêtements", "epoque": "Anachronisme"}
+         "identite": "Une personne change de visage ou de vêtements", "epoque": "Anachronisme",
+         "fige": "Image fixe"}
 FATAL = {"apparition", "physique", "fusion"}         # aucune allure générale ne les rachète
 
 _CLIP = """These {n} pictures are successive instants of ONE continuous shot, in order. Requested shot:
@@ -237,12 +238,12 @@ _CLIP = """These {n} pictures are successive instants of ONE continuous shot, in
 
 Work in this order.
 1. "seen": what happens from the first to the last instant.
-2. "ordinary": every difference that is ordinary in a real film: the camera moves, turns or gets closer, so everything shifts, grows or leaves the frame; people and animals walk, turn, blink; smoke, fire, water, dust, clouds, hair, cloth and light change shape; motion blur.
+2. "ordinary": every difference that is ordinary in a real film: the camera moves, turns or gets closer, so everything shifts, grows or leaves the frame; people and animals walk, turn, blink; smoke, fire, water, dust, clouds, hair, cloth and light change shape; motion blur. A slow shot is ordinary too: a computer has measured that these pictures do differ.
 3. "pours": is there a stream of liquid, sand or matter that starts in empty air, or an object that enters without anyone carrying it? Say what and where, or "no".
 4. "defects": only what is impossible in a real film and is NOT in your "ordinary" list. kind: apparition = matter or object coming from nowhere, physique = object that moves, tips or floats by itself, fusion = body or solid object that melts, splits, or gains or loses a limb,
- identite = the same person gets another face or other clothes, epoque = object or clothes from the wrong period. severity: 3 = any viewer would notice at once, 2 = on a second look, 1 = minor. "detail" in French, one short phrase. Empty list if nothing is wrong.
+ identite = the same person gets another face or other clothes, epoque = object or clothes from the wrong period, fige = smoke, people or the whole picture seem not to move. severity: 3 = any viewer would notice at once, 2 = on a second look, 1 = minor. "detail" in French, one short phrase. Empty list if nothing is wrong.
 5. "alive": are people or animals visible in the shot?
-6. "newcomer": person, animal, vehicle or object that is absent from the first picture and visible in a later one, even at the edge or far away. Describe its clothes or look, or "no".
+6. "newcomer": person, animal, vehicle or solid object (never liquid, smoke or dust) that is absent from the first picture and visible in a later one, even at the edge or far away. Describe its clothes or look, or "no".
 7. "newcomer_fits": could it belong to the requested time and place? Modern shirt, trousers or jeans in an ancient scene = false. True if there is no newcomer."""
 
 
@@ -250,6 +251,8 @@ def _no(text) -> bool:
     return bool(re.match(r"\W*(no|none|non|aucune?|nothing)\b", text, re.I)) or not text.strip()
 
 
+# Le modèle croit souvent une fumée lente « figée » et classe cela en défaut grave. L'immobilité est mesurée par measure_clip, pas par lui.
+_STILL = r"\bstati(?:c|que)|identi(?:cal|que)|immobile|image fixe|\bfig[ée]|frozen|\bboucle|\bloop|répét|repeat|(?:zero|no|aucun|sans) (?:movement|motion|mouvement)|ne (?:se déplace|bouge)"
 # La matière qui tombe est voulue dans ces scènes : le doute profite alors au plan.
 _FALLS = r"\b(rain\w*|pour\w*|snow\w*|hail|waterfall|fountain|spill\w*|ash(?:es)?|meteor\w*|drip\w*)\b"
 
@@ -261,7 +264,7 @@ def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
     from .script import I, S, _arr, _enum, _obj
     tech, dur = measure_clip(src), probe(src)["duration"]
     end = min(dur, until or dur) - .08
-    found, alive, seen = {}, False, ""
+    found, grave, alive, seen = {}, set(), False, ""
     with tempfile.TemporaryDirectory() as t:
         for turn, marks in enumerate(((0, .25, .5, .75, 1), (0, .12, .37, .62, .87))):
             views = [_shot(src, t, f"{turn}{k}", at=end * f, side=768) for k, f in enumerate(marks)]
@@ -273,13 +276,16 @@ def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
             if not _no(r["newcomer"]) and not r["newcomer_fits"] and not any(d["kind"] == "epoque" for d in r["defects"]):
                 r["defects"].append({"kind": "epoque", "detail": r["newcomer"][:120], "severity": 3})
             for d in r["defects"]:
+                if d["kind"] == "fige" or d["kind"] in FATAL and re.search(_STILL, d["detail"], re.I):
+                    continue
                 d["severity"] = min(3, max(1, d["severity"]))
+                if d["severity"] >= 2 and d["kind"] in FATAL and not (d["kind"] == "apparition" and re.search(_FALLS, wanted, re.I)):
+                    grave.add(turn)
                 old = found.get(d["kind"])
-                found[d["kind"]] = {**(d if not old or d["severity"] > old["severity"] else old), "views": (old or {}).get("views") or views,
-                                    "times": len({turn, *(old or {}).get("turns", ())}), "turns": {turn, *(old or {}).get("turns", ())}}
+                found[d["kind"]] = {**(d if not old or d["severity"] > old["severity"] else old), "views": (old or {}).get("views") or views}
         for d in found.values():
-            # Vu aux deux lectures : c'est retenu. Interrogé de nouveau, le modèle invente toujours une excuse (« quelqu'un verse, hors champ »).
-            sure = d["kind"] in FATAL and d["times"] > 1 and not (d["kind"] == "apparition" and re.search(_FALLS, wanted, re.I)) or d["kind"] == "epoque"
+            # Un défaut éliminatoire à chaque lecture, même décrit autrement (« ça tombe du ciel », « le bol bascule seul ») : c'est retenu. Interrogé de nouveau, le modèle invente toujours une excuse (« quelqu'un verse, hors champ »).
+            sure = d["kind"] == "epoque" or d["kind"] in FATAL and len(grave) > 1 and not (d["kind"] == "apparition" and re.search(_FALLS, wanted, re.I))
             if d["severity"] >= 2 and not sure and not _confirm(d["views"], f"{MOVES[d['kind']]} : {d['detail']}",
                                                    "The pictures are successive instants of one film shot. A moving camera, walking people, smoke, fire, dust, water, cloth, hair, changing light and motion blur are NORMAL. "
                                                    "Matter pouring out of empty air, a solid object that changes shape or moves by itself, or a body part that appears or vanishes in full view is NOT normal. "

@@ -567,6 +567,9 @@ def test_plan_anime_juge_sur_des_defauts_surs(monkeypatch, maison):
     assert juge([jet, {}]) >= controle.PASS and juge([jet, {}], vrai=True) < pipeline.KEEP_CLIP
     assert pipeline.KEEP_CLIP <= juge([{}, {"newcomer": "man in jeans", "newcomer_fits": False}]) < controle.PASS
     assert juge([{"newcomer": "man in a wool cloak"}, {}]) == 10
+    grave = lambda kind, detail: {"defects": [{"kind": kind, "detail": detail, "severity": 3}]}
+    assert juge([grave("apparition", "La matière tombe du vide"), grave("physique", "Le bol bascule seul")]) < pipeline.KEEP_CLIP      # deux genres, un même raté
+    assert juge([grave("physique", "La fumée est parfaitement identique et figée"), grave("fusion", "Image is a static loop with zero movement.")], vrai=True) == 10
     assert juge([{"defects": [{"kind": "identite", "detail": "", "severity": 3}]}, {}]) >= controle.PASS
 
 
