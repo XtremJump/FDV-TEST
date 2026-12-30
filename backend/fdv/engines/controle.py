@@ -292,8 +292,10 @@ def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
                                                    "Judge only what the pictures show: someone off camera, a hidden wire or a special effect are NOT acceptable explanations.", check):
                 d["severity"] = 1
     defects = [{"kind": d["kind"], "where": "", "detail": d["detail"], "severity": d["severity"]} for d in found.values()]
-    s = 10 - sum(.4 if d["severity"] == 1 else (6 if d["kind"] in FATAL else 4 if d["severity"] == 3 else 1.5) for d in defects) - 3 * len(tech)
-    return {"score": round(max(0, s), 1), "defects": defects, "fix": "", "tech": tech, "seen": seen, "alive": alive}
+    s = 10 - sum(.4 if d["severity"] == 1 else (6 if d["kind"] in FATAL or d["kind"] == "epoque" and d["severity"] == 3 else 4 if d["severity"] == 3 else 1.5) for d in defects) - 3 * len(tech)
+    return {"score": round(max(0, s), 1), "defects": defects, "fix": "", "tech": tech, "seen": seen,
+            # Des gens qui étaient dans l'image ne sont pas figés en plein geste. Des intrus, si : l'image de départ n'en contient pas.
+            "alive": alive and not any(d["severity"] >= 2 and d["kind"] in ("epoque", "apparition") for d in defects)}
 
 
 NAMES = {**MOVES, **KINDS}
