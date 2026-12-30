@@ -121,7 +121,10 @@ function Script({ p, act, open }: { p: Project; act: Act; open: (id: string) => 
             {s.dialogue?.map((l, k) => <p key={k} className="speech"><b>{d.script.characters.find(c => c.id === l.who)?.name ?? '?'}</b> {l.text}</p>)}
             {s.checks.map(c => <p key={c} className="warnline"><AlertTriangle size={14} />{c}</p>)}
             <div className="meta"><span className={`nature ${s.nature}`}>{NATURE[s.nature] ?? s.nature}</span>
+              {s.pending.length > 0 && <button className="small" disabled={p.busy} title={s.pending.join(' ')} onClick={() => act('/run/verify', 'POST', { scene: s.id })}>Vérifier le texte modifié</button>}
               {s.sources.map(x => src[x] && <a key={x} href={src[x].url} target="_blank" rel="noreferrer">{src[x].title}</a>)}</div>
+            {(s.proofs?.filter(x => s.sentences.includes(x.text)).length ?? 0) > 0 && <details className="proofs"><summary>Voir les preuves</summary>
+              {s.proofs!.filter(x => s.sentences.includes(x.text)).map((x, k) => <p key={k}><b>{x.text}</b><q>{x.quote}</q>{src[x.source] && <a href={src[x.source].url} target="_blank" rel="noreferrer">{[src[x.source].site, src[x.source].date].filter(Boolean).join(', ') || src[x.source].title}</a>}</p>)}</details>}
           </div>
           <Text rows={3} value={s.visual} placeholder="Ce que l'on voit (l'anglais donne de meilleures images)" onSave={v => act(`/scenes/${s.id}`, 'PATCH', { visual: v })} />
         </article>

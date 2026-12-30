@@ -3,7 +3,7 @@ import re
 
 from ..db import new_id
 from ..jobs import UserError
-from . import cinema, demande, llm
+from . import cinema, demande, fiction, llm, verite
 from .synth import AMBIENCES
 from .voice.textfr import normalize, sentences
 from .voice.voices import EMOTIONS
@@ -153,7 +153,8 @@ def from_text(brief) -> tuple[dict, list]:
 
 # --- écriture par le modèle ---
 def _system(brief):
-    label, factual, tone = TYPES.get(brief["type"], TYPES["documentaire-histoire"])
+    label, _, tone = TYPES.get(brief["type"], TYPES["documentaire-histoire"])
+    factual = verite.factual(brief)
     return (f"Tu es scénariste et réalisateur professionnel. Tu prépares une vidéo : {label} ({tone}). "
             "La narration est en français impeccable, naturelle à l'oral, avec des phrases courtes et variées, sans clichés ni répétitions. "
             "Écris comme un grand narrateur parle : sujet, verbe, complément, mots courants, images fortes. Vérifie chaque genre et chaque accord. "
@@ -164,11 +165,14 @@ def _system(brief):
             "Montre le sujet vivant et en action. Squelettes, fossiles ou musée seulement si la narration parle de fouilles ou de restes. "
             "Décris un phénomène par ce qu'il est, sans image toute faite : un impact d'astéroïde est une boule de feu à l'horizon et un rideau de roches projetées, jamais un « mushroom cloud ». "
             "Ne demande jamais de texte écrit dans l'image. Respecte la réalité de l'époque et du lieu : vêtements, architecture, espèces, objets. "
-            + ("Tu t'appuies sur les sources fournies et n'inventes ni chiffre, ni date, ni citation." if factual else ""))
+            + ("Tu t'appuies sur les sources fournies et n'inventes ni chiffre, ni date, ni citation. " if factual else "")
+            + (f"Nous sommes le {verite.today()}. " + verite.RULES if brief.get("truth") == "vrai" else ""))
 
 
 def talks(brief) -> bool:
     """Des personnages parlent-ils à l'image ? Jamais dans un sujet factuel, sauf demande expresse."""
+    if brief.get("truth") == "vrai":
+        return False      # faire parler une personne réelle, ce serait inventer ses mots
     asked = re.search(r"\bdialogu|\bconversation|\bse parlent|\bdiscutent|\br[ée]pliques?\b|\bpersonnages? (?:qui )?parl", brief["prompt"], re.I)
     return bool(asked) or brief["type"] in ("film", "court-metrage")
 
@@ -180,11 +184,18 @@ def shot_seconds(brief) -> float:
 
 def write(brief, sources, ctx) -> tuple[dict, list]:
     total = max(10, int(brief["duration"]))
-    system, factual = _system(brief), TYPES.get(brief["type"], ("", False))[1]
-    src = "\n\n".join(f"[{s['id']}] {s['title']}\n{s['text']}" for s in sources)
+    system, factual, true, notes = _system(brief), verite.factual(brief), brief.get("truth") == "vrai", []
+    found = verite.facts(brief, sources, ctx) if true else []
+    src = verite.sheet(found, sources) if true else verite.text(sources)
     ctx.progress(.08, "Compréhension de la demande")
-    intent = demande.analyse(brief, src, ctx)
+    intent = demande.analyse(brief, "" if true else src, ctx)       # sinon les détails des sources passent pour des exigences
     sheet, spoken = demande.brief_text(intent), talks(brief)
+    story = fiction.bible(system, brief, sheet, ctx, round(total / shot_seconds(brief))) if brief.get("truth") == "invente" else None
+    if story:
+        sheet += "\n\nProjet de l'histoire, à suivre exactement :\n" + fiction.text(story)
+    acts = verite.outline(system, brief, found, max(1, round(total / shot_seconds(brief))), ctx) if true else []
+    if acts:
+        sheet += "\n\nDéroulé du récit, à suivre :\n" + verite.beats(acts)
     ctx.progress(.12, "Construction du plan")
     n_ch = max(1, min(12, round(total / 45)))
     plan = llm.ask_json(system, f"""Demande de l'utilisateur :
@@ -220,6 +231,9 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
     shot_schema = _obj(title=S, narration=S, emotion=_enum(EMOTIONS), visual=S, motion=S, shot=_enum(SHOTS), camera=_enum(CAMERAS), light=S,
                        nature=_enum(["fait", "reconstitution", "fiction"]), sources=_arr(S, hi=3), characters=_arr(S, hi=3), place=S, ambience=_enum(AMBIENCES),
                        sounds=_arr(_obj(what=S, when=_enum(MOMENTS)), hi=3), transition=_enum(TRANSITIONS), **talk)
+    if acts:      # la durée de chaque partie suit le nombre de faits : tous seront racontés, une seule fois
+        n = len(plan["chapters"])
+        cuts = [len(acts) * i // n for i in range(n + 1)]
     for k, ch in enumerate(plan["chapters"]):
         left = max(5, ch["seconds"] * scale)
         batches = max(1, round(left / 45))
@@ -227,6 +241,13 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
             ctx.progress(.2 + .6 * (k + b / batches) / len(plan["chapters"]), f"Écriture : {ch['title']}")
             sec = left / batches
             count = max(1, round(sec / shot_seconds(brief)))
+            mine = []
+            if acts:
+                part = acts[cuts[k]:cuts[k + 1]]
+                mine = part[len(part) * b // batches:len(part) * (b + 1) // batches]
+                if not mine:
+                    continue
+                count, sec = len(mine), total * len(mine) / len(acts)
             words = int(sec * WORDS_PER_SECOND * .92)
             ask = f"""Titre : {script['title']}. Plan : {' / '.join(c['title'] for c in plan['chapters'])}.
 Personnages : {'; '.join(c['name'] + ' (' + c['look'] + ')' for c in chars) or 'aucun'}.
@@ -236,6 +257,8 @@ Décors : {'; '.join(p['name'] + ' (' + p['look'] + ', ' + p['light'] + ')' for 
 Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’est le début'} »
 
 Écris {count} plans pour la partie « {ch['title']} » ({ch['summary']}){f', volet {b + 1} sur {batches}' if batches > 1 else ''}.
+{'Chaque plan raconte SES faits, et rien d’autre :' + chr(10) + verite.beats(mine) if mine else ''}
+{fiction.part(story, k * batches + b, len(plan['chapters']) * batches) if story else ''}
 {'Total des paroles, dialogues et narration réunis' if talk else 'Total de narration'} : environ {words} mots, soit {max(4, words // count)} mots par plan{', sauf si le genre demande peu de paroles' if brief['type'] in ('musical', 'film') else ''}.
 « motion » : ce qui bouge dans l'image, en anglais, un seul mouvement simple. « light » : la lumière, en anglais.
 « place » : le nom exact d'un des décors ci-dessus, ou vide. « characters » : les noms exacts des personnages visibles.
@@ -267,18 +290,31 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         _framing(sc)
     if not factual:
         _hush(scenes)
+    clear = not story or fiction.understood(system, story, scenes, chars, ctx, 0 if brief["type"] in ("musical", "film") else int(total * WORDS_PER_SECOND * .92))
+    if story:
+        fiction.close(story, scenes)
     _polish(brief, scenes, ctx)
     if factual:
         _review(system, brief, scenes, src, ctx)
         for sc in scenes:
-            sc["checks"] = unsupported_numbers(sc["narration"], sources)
-    _cover(system, intent, scenes, ctx)
+            sc["checks"] = unsupported_numbers(sc["narration"], sources) + verite.period_errors(sc["narration"])
+        _review_sets(system, brief, chars, places, src, ctx)
+    if true:
+        _cover(system, intent, scenes, ctx)
+        scenes, notes = verite.finish(system, script, scenes, sources, found, brief, ctx)
+        script["facts"] = [{"text": f["text"], "source": f["source"]} for f in found]
+    if story:
+        script["story"] = story
+        notes = ([] if clear else ["L'histoire reste difficile à suivre pour quelqu'un qui la découvre : relis le scénario avant de continuer."]) + [f"À relire, contradiction possible. {x}" for x in fiction.check(system, story, scenes, chars, ctx)]
+    if not true:
+        _cover(system, intent, scenes, ctx)
     for sc in scenes:
         _framing(sc)
     for sc in scenes:
         _still_empty(sc)
     scenes = _short(_one_speaker(scenes, chars))
     cinema.direct(scenes, places)
+    script["notes"] = notes
     return script, scenes
 
 
@@ -455,6 +491,25 @@ Pour chacune : le numéro du plan, le problème en une phrase, la narration corr
                 s["narration"], s["visual"] = e["narration"].strip(), e["visual"].strip() or s["visual"]
                 s["motion_prompt"] = e.get("motion", "").strip() or s["motion_prompt"]
                 s["corrected"] = e["problem"]
+
+
+def _review_sets(system, brief, chars, places, src, ctx):
+    """Décors et personnages sont recopiés dans chaque image : une erreur de traduction ou d'époque s'y répète partout."""
+    rows = [x for x in chars + places if not x.get("kept") and x["look"].strip()]
+    if not rows:
+        return
+    r = llm.ask_json(system, f"""Sujet : « {brief['prompt'][:400]} ».
+{'Sources :' + chr(10) + src if src else ''}
+
+Descriptions en anglais, recopiées dans chaque image de la vidéo :
+{chr(10).join(f"{k}. {x['name']} : {x['look']}" for k, x in enumerate(rows))}
+
+Cherche les vraies erreurs : mot français mal traduit (« cratère », le vase grec, n'est pas un trou), objet, vêtement, plante ou bâtiment d'une autre époque ou d'un autre lieu, chose impossible.
+Pour chacune : le numéro et la description entière corrigée, en anglais. Liste vide si tout est juste.""",
+                     _obj(errors=_arr(_obj(index=I, look=S), hi=len(rows))), temperature=.2, check=ctx.check)
+    for e in r["errors"]:
+        if 0 <= e["index"] < len(rows) and len(e["look"].strip()) > 15:
+            rows[e["index"]]["look"] = e["look"].strip()
 
 
 def sounds_for(scenes, brief, check=None) -> list[dict]:

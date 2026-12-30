@@ -97,7 +97,7 @@ def ask_json(system: str, user: str, schema: dict, *, temperature=.7, check=None
                     if check:
                         check()
                     line = line.removeprefix("data: ").strip()
-                    if not line or line == "[DONE]":
+                    if not line or line == "[DONE]" or line.startswith(":"):      # « : » = simple signe de vie du serveur
                         continue
                     d = json.loads(line)
                     if s["llm_provider"] == "ollama":

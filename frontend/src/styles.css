@@ -82,3 +82,6 @@ dialog.broad { width: min(760px, 94vw) } .broad .tabs { justify-self: start } .b
 .settings { max-width: 720px } .settings section { display: grid; gap: 14px; border-top: 1px solid var(--line); padding-top: 20px }
 @media (max-width: 1150px) { .task { grid-template-columns: 1fr 1.3fr 90px } .task small { grid-column: 1 / -1 } .cols { grid-template-columns: 1fr 1fr } .work { grid-template-columns: minmax(0, 1fr) 320px } .title { width: 180px } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+
+.truths { display: grid; grid-template-columns: 1fr 1fr; gap: 10px } .truths button { flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; white-space: normal; padding: 13px 16px; justify-content: flex-start } .truths b { font-size: 16px } .truths small { color: var(--dim); font-weight: 400 }
+.proofs { margin-top: 6px; font-size: 13px } .proofs summary { cursor: pointer; color: var(--dim) } .proofs p { display: grid; gap: 2px; padding: 7px 0 } .proofs b { font-weight: 520 } .proofs q { color: #c9c9cf } .proofs a { color: var(--dim) }

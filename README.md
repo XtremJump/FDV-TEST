@@ -29,6 +29,11 @@ Il faut Windows 10 ou 11 en 64 bits, une carte NVIDIA de 12 Go (pilote 580 ou pl
 | Bruitages | Stable Audio 3 Small SFX | Stability Community : gratuit sous 1 M$ de revenus annuels |
 | Montage | FFmpeg | GPL 3 |
 
+## Histoire vraie ou histoire inventée
+
+- **Histoire vraie** (histoire, actualité, science…). Le logiciel cherche d'abord : tes liens, Wikipédia, les flux de six médias, GDELT, Europe PMC et arXiv, sans clé ni compte. Il relève des faits avec leur citation exacte, choisit lesquels raconter, écrit, puis vérifie chaque phrase contre les sources. Une phrase sans preuve est corrigée ou retirée. Sans source, il refuse d'écrire. Les preuves se lisent sous chaque plan, et un texte modifié à la main peut être vérifié de nouveau. Les images restent des reconstitutions faites par l'IA.
+- **Histoire inventée**. Les règles du monde, les personnages, les causes et la fin sont décidés avant le texte. Un « spectateur » qui découvre l'histoire dit ensuite ce qu'il n'a pas compris, puis les contradictions sont corrigées.
+
 ## Moteur de réalisme
 
 1. **Comprendre.** Ce qui est écrit noir sur blanc (durée, format, voix, style) règle les options tout de suite. Une fiche (époque, lieu, météo, exigences, erreurs à éviter) guide ensuite le scénario, les images et le contrôle.
@@ -49,6 +54,9 @@ Désactivée par défaut. Dans **Réglages**, FDV Studio prépare un script à l
 backend/fdv/            logiciel (FastAPI, SQLite, file de tâches)
   engines/              moteurs remplaçables : llm, comfy, render, synth, research
     demande.py          compréhension de la demande
+    enquete.py          recherche des sources (histoire vraie)
+    verite.py           faits, preuves et vérification phrase par phrase
+    fiction.py          construction et cohérence des histoires inventées
     cinema.py           règles de mise en scène
     controle.py         contrôle des images, des plans et de la vidéo finale
   library.py            personnages, décors et styles réutilisables
