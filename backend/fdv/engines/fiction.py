@@ -256,7 +256,7 @@ def check(system, b, scenes, chars, ctx) -> list[str]:
 Histoire écrite, ligne par ligne :
 {chr(10).join(f'{n}. [plan {k + 1}] {who} : {x[key]}' for n, (k, x, key, who) in enumerate(rows))}
 
-Tu es scripte. Cherche seulement les vraies contradictions : un fait qui en dément un autre, un nom, un âge, un objet, un lieu ou une heure qui change sans raison, un personnage qui sait trop tôt, un effet sans cause, une règle violée,
+Tu es scripte. Cherche seulement les vraies contradictions : un fait qui en dément un autre, un nom, un âge, un objet, un lieu ou une heure qui change sans raison, un personnage qui sait trop tôt, un effet sans cause, une règle violée, une ambiance qui en dément une autre (« dans le silence » en pleine tempête),
 un événement important du projet que le spectateur ne peut pas comprendre, une fin absente. Un mystère voulu ou un non-dit n'est pas une erreur. Le style ne te concerne pas.
 Pour chacune : le numéro de la ligne à corriger, le problème en une phrase, et la ligne corrigée seule, sans étiquette, de longueur proche (français pour les paroles, anglais pour IMAGE). Liste vide si tout se tient.""",
                          _obj(erreurs=_arr(_obj(ligne=I, probleme=S, texte=S), hi=10)), temperature=.2, check=ctx.check)

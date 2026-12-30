@@ -52,8 +52,9 @@ Si la demande montre un lieu ou un moment de la vie (« un matin dans un village
 « sujet » : le nom que le spectateur doit entendre dès le début (« Titanic », « Gaulois »), 1 à 3 mots. « annee » : l'année ou l'époque de l'événement en chiffres, vide si tu n'es pas sûr.
 « cadre » : si la vidéo se passe dans un lieu ou un milieu de vie (village, navire, atelier, tranchée), 1 à 3 titres d'articles d'encyclopédie qui décrivent ce lieu et la vie qu'on y menait À CETTE ÉPOQUE (« Oppidum », « Artisanat celtique »). Un lieu ou un métier précis, jamais une époque entière. Liste vide sinon.
 « drame » : vrai si le sujet est une catastrophe, un accident, une guerre, un crime ou une épidémie réels.
+« scene » : vrai si la demande décrit une scène à vivre, avec des gens anonymes dans un lieu à un moment (« la veille d'une bataille dans un village »), au lieu de demander l'histoire d'un événement, d'une personne ou d'une chose.
 « ouvert » : vrai si la demande veut une actualité sans dire laquelle (« une actu du jour », « une découverte récente »), faux si elle nomme un événement, une personne, un lieu ou un objet précis.""",
-                     _obj(fr=_arr(S, 1, 4), en=_arr(S, 1, 2), mots=_arr(S, 1, 8), domaine=_enum(["science", "histoire", "actualite", "autre"]), recent={"type": "boolean"}, ouvert={"type": "boolean"}, sujet=S, annee=S, cadre=_arr(S, hi=3), drame={"type": "boolean"}), temperature=.2, check=ctx.check)
+                     _obj(fr=_arr(S, 1, 4), en=_arr(S, 1, 2), mots=_arr(S, 1, 8), domaine=_enum(["science", "histoire", "actualite", "autre"]), recent={"type": "boolean"}, ouvert={"type": "boolean"}, sujet=S, annee=S, cadre=_arr(S, hi=3), drame={"type": "boolean"}, scene={"type": "boolean"}), temperature=.2, check=ctx.check)
     r = {**r, **{k: [x.strip() for x in r[k] if x.strip()] for k in ("fr", "en", "mots")}}
     r["recent"] = r["recent"] or r["domaine"] == "actualite" or brief["type"] == "actualite"
     if brief["type"] == "documentaire-science":
@@ -93,7 +94,8 @@ def investigate(brief, ctx) -> tuple[list[dict], list[str]]:
         if chosen:
             brief["prompt"] += f"\nSujet retenu : {chosen['subject']} (« {chosen['title']} »)"
             p = {**plan(brief, ctx), "recent": True, "domaine": p["domaine"], "lead": chosen}
-    brief["_drama"] = bool(p.get("drame"))
+    brief["_scene"] = bool(p.get("scene"))
+    brief["_drama"] = bool(p.get("drame")) and not brief["_scene"]
     brief["_subject"], brief["_year"] = (p.get("sujet") or "").strip(), (re.findall(r"\d{2,4}", p.get("annee") or "") or [""])[0]
     ctx.progress(.04, "Recherche : lecture des sources")
     got, notes = enquete.collect(p, links(brief), ctx.check)
@@ -102,7 +104,7 @@ def investigate(brief, ctx) -> tuple[list[dict], list[str]]:
     ctx.progress(.07, "Recherche : tri des sources")
     keep = select(brief, got, ctx)
     if not keep:
-        raise UserError("Les pages trouvées ne parlent pas de ton sujet, donc rien n'a été écrit. Précise le sujet, ou colle un ou deux liens d'articles.")
+        raise UserError("Les pages trouvées ne parlent pas de ton sujet, donc rien n'a été écrit. " + (" ".join(notes) or "Précise le sujet, ou colle un ou deux liens d'articles."))
     if len({s["site"] for s in keep}) == 1 and keep[0]["kind"] != "encyclopedie":
         notes.append("Une seule source a été trouvée : recoupe les faits avant de publier.")
     for k, s in enumerate(keep):
@@ -200,7 +202,7 @@ Relève 4 à 12 faits utiles au récit : ce qui arrive et dans quel ordre, geste
 « fait » : en français, avec tes mots, compréhensible seul. Garde la prudence de la source : ce qui « pourrait », « serait » ou « est estimé » ne devient jamais une certitude. Un fait ne réunit jamais deux événements qui n'arrivent pas au même moment. Écarte ce qui concerne une autre période que celle de la vidéo, sauf une cause ou une conséquence directe.
 « quand » : la date, l'heure ou l'époque de ce fait selon la source, avec ses chiffres (« 14 avril 1912, 23 h 40 », « avant la conquête romaine ») ; vide si la source ne la donne pas. Après minuit, c'est le lendemain.
 « ou » : le lieu de ce fait selon la source (« Belfast », « Hallstatt, en Autriche ») ; vide si elle ne le dit pas. Écarte ce qui a été trouvé ou s'est passé dans un autre pays ou une autre région que la vidéo.
-« role » : « cause » si ce fait explique pourquoi l'événement principal est arrivé, « bilan » s'il donne le nombre de morts, de victimes ou de dégâts de l'événement entier, « autre » sinon.
+« role » : « cause » si ce fait explique pourquoi l'événement principal est arrivé, « bilan » s'il donne le nombre de morts ou de victimes de l'événement entier (relève-le toujours quand la page le donne), « autre » sinon.
 « force » : 3 pour ce qu'un spectateur n'oubliera pas (chiffre qui choque, contraste, moment décisif, geste humain), 2 pour une étape nécessaire du récit, 1 pour un détail.
 « citation » : un passage de la source d'un seul tenant, recopié mot pour mot, sans « [...] » ni coupure, 5 à 40 mots.""",
                          _obj(faits=_arr(_obj(fait=S, quand=S, ou=S, role=_enum(["cause", "bilan", "autre"]), force=I, citation=S), 0, 12)), temperature=.2, check=ctx.check)
@@ -261,6 +263,17 @@ def chunks(text, size=8500) -> list[str]:
 
 
 _SEEN = re.compile(r"\b(?:lune|brume|brouillard|vent|froid\w*|pluie|neige|nuit|aube|soleil|calme|temp[ée]rature|bois|torchis|chaume|pierre|v[êe]t\w*|laine|lampe|feu)\b", re.I)
+
+
+_DEAD = re.compile(r"\b(?:morts?|victimes?|p[ée]ri\w*|tu[ée]e?s?|meurent|décès|perd\w* la vie|trouv\w* la mort|rescapés|survivants)\b", re.I)
+
+
+def key_fact(found, role):
+    """Le fait qui dit la cause, ou celui qui compte les morts. « Il coule en trois heures » n'est pas un bilan."""
+    if role == "bilan":
+        got = [f for f in found if _DEAD.search(f["text"]) and re.search(r"\d", f["text"])]
+        return max(got, key=lambda f: (f.get("role") == "bilan", bool(re.search(r"\bmorts?\b|p[ée]ri|la mort|victimes|la vie", f["text"], re.I)), f.get("force", 1)), default=None)
+    return max((f for f in found if f.get("role") == role), key=lambda f: f.get("force", 1), default=None)
 
 
 def reserve(found, plans, most=32) -> list[dict]:
@@ -397,6 +410,29 @@ Une phrase qui affirme ce que la source dit au conditionnel est « non_prouve »
                         _obj(verdicts=_arr(_obj(index=I, statut=_enum(["prouve", "sans_fait", "non_prouve"]), preuves=_arr(S, hi=3) if found else _arr(_obj(source=S, quote=S), hi=2), correction=S), len(rows), len(rows))), temperature=.1, check=ctx.check)["verdicts"]
 
 
+def invented(sentence, scene, found) -> bool:
+    """Dans une reconstitution : la phrase nomme-t-elle quelqu'un ou un chiffre qui ne vient ni de la demande ni des faits ?"""
+    known = _flat(digits(scene) + " " + " ".join(digits(f["text"] + " " + f["quote"]) for f in found or [])).split()
+    t = digits(sentence)
+    marks = re.findall(r"\d+", t) + re.findall(r"(?<=[a-zéèàç,;:'’] )(?:[ldLD]['’])?([A-ZÉÈÀ]\w+)", t)
+    return any(_flat(m) not in known for m in marks if _flat(m))
+
+
+def gestures(rows, scene, found, ctx) -> set[int]:
+    """Reconstitution : les phrases qui ne montrent que le geste ou l'attente d'une personne anonyme. Imaginées et permises, sauf si elles nomment quelqu'un ou chiffrent quelque chose."""
+    from .script import S, _arr, _enum, _obj
+    r = llm.ask_json("Tu classes des phrases. Tu ne juges pas si elles sont vraies.", f"""Scène : « {scene[:400]} »
+
+{chr(10).join(f"{k}. {t}" for k, t in enumerate(rows))}
+
+Pour chacune des {len(rows)} phrases, dans l'ordre :
+« geste » : ce que fait, voit, entend, attend ou ressent une personne anonyme ou un petit groupe, à cet instant (« Une femme ranime le feu », « Un guerrier serre son bouclier »).
+« general » : une coutume, une règle, une habitude, une technique (« toujours », « avant chaque », « les druides font »), la description d'un bâtiment ou d'un objet.
+« histoire » : un événement, une armée, une date, un chiffre, une personne connue.
+« impossible » : un objet ou un geste qui n'existait pas à cette époque et dans ce lieu.""", _obj(genres=_arr(_enum(["geste", "general", "histoire", "impossible"]), len(rows), len(rows))), temperature=0, check=ctx.check)
+    return {k for k, g in enumerate(r["genres"]) if g == "geste" and not invented(rows[k], scene, found)}
+
+
 def careful(sentence, proof, ctx) -> str:
     """La même phrase, avec la prudence de la source."""
     from .script import S, _obj
@@ -405,18 +441,19 @@ Phrase : « {sentence} »
 La source emploie le conditionnel, la phrase affirme. Redis la phrase avec la même prudence (« serait », « pourrait », « selon les chercheurs »), sans rien changer d'autre.""", _obj(phrase=S), temperature=0, check=ctx.check)["phrase"].strip()
 
 
-def verify(rows, sources, ctx, found=None, story="") -> list[dict]:
+def verify(rows, sources, ctx, found=None, story="", scene="") -> list[dict]:
     """Un verdict par phrase : {ok, proofs, fix, why}."""
     from .script import unsupported_numbers
     by, src, out = {s["id"]: s for s in sources}, numbered(found) if found else text(near(sources, rows)), [{"ok": False, "proofs": [], "fix": "", "why": "Aucune preuve trouvée."} for _ in rows]
     facts_by = {f["id"]: f for f in found or []}
+    acts = gestures(rows, scene, found, ctx) if scene else set()
     for v in _ask(rows, src, ctx, story, found):
         k = v["index"]
         if not 0 <= k < len(rows):
             continue
         o = out[k]
         o["fix"] = v["correction"].strip()
-        if v["statut"] == "sans_fait" and not claims(rows[k]):
+        if v["statut"] == "sans_fait" and not (invented(rows[k], scene, found) if scene else claims(rows[k])):
             o.update(ok=True, why="")
             continue
         if found:      # la citation du fait a déjà été contrôlée : rien à recopier, donc rien à perdre
@@ -427,6 +464,8 @@ def verify(rows, sources, ctx, found=None, story="") -> list[dict]:
         proof = [p for p in proof if p["source"] in by and quoted(p["quote"], by[p["source"]]["text"])]
         if bad := period_errors(rows[k]):
             o["why"] = bad[0]
+        elif k in acts:
+            o.update(ok=True, why="")        # imaginé, et annoncé comme tel : aucune preuve n'est affichée
         elif fixed := bounded(rows[k], proof):
             o.update(why="La source dit « moins de » ou « plus de ».", fix=fixed)
         elif overstated(rows[k], proof):
@@ -443,7 +482,7 @@ def verify(rows, sources, ctx, found=None, story="") -> list[dict]:
     return out
 
 
-def prove(scenes, sources, ctx, rounds=3, found=None) -> tuple[list, list[str]]:
+def prove(scenes, sources, ctx, rounds=3, found=None, scene="") -> tuple[list, list[str]]:
     """Vérifie, corrige puis retire. Rend les plans dont chaque phrase est prouvée ou n'affirme rien, et les remarques."""
     done, cut = {}, []
     for tour in range(rounds + 1):       # la dernière relit les faits remis en secours
@@ -453,7 +492,7 @@ def prove(scenes, sources, ctx, rounds=3, found=None) -> tuple[list, list[str]]:
         change = {}
         for i in range(0, len(rows), 8):
             ctx.progress(.84 + .12 * (tour + i / len(rows)) / rounds, f"Preuves : phrase {i + 1} sur {len(rows)}" + (", après correction" if tour else ""))
-            for t, v in zip(rows[i:i + 8], verify(rows[i:i + 8], sources, ctx, found, " ".join(s["narration"] for s in scenes))):
+            for t, v in zip(rows[i:i + 8], verify(rows[i:i + 8], sources, ctx, found, " ".join(s["narration"] for s in scenes), scene)):
                 if v["ok"]:
                     done[t] = v["proofs"]
                 elif tour < rounds - 1 and v["fix"] and v["fix"] != t:
@@ -480,7 +519,7 @@ def prove(scenes, sources, ctx, rounds=3, found=None) -> tuple[list, list[str]]:
         s["nature"] = "source" if s["proofs"] else "reconstitution"
         s["checks"] = period_errors(s["narration"]) + [f"Rapporté par une seule rédaction : « {t} »" for t in sentences(s["narration"]) if done.get(t) and _alone(done[t], sources)]
         kept.append(s)
-    if not any(s["proofs"] for s in kept):
+    if not kept or not scene and not any(s["proofs"] for s in kept):
         raise UserError("Les sources trouvées ne permettent de prouver aucune phrase, donc rien n'a été gardé. Précise le sujet, ou colle un ou deux liens d'articles.")
     return kept, [f"Phrase retirée, faute de preuve : « {t} »" for t in cut]
 
@@ -498,11 +537,27 @@ def _once(scenes):
         s["narration"] = " ".join(new)
 
 
+ORDER = """- Le premier ou le deuxième plan dit de quoi l'on parle, par son nom, et quand.
+- Les faits marqués ★ passent avant les autres : ce sont eux que l'on retient. Un contraste entre deux chiffres vaut mieux qu'une description. Un moment décisif est donné avec son heure ou sa date.
+- Ensuite, l'événement lui-même, dans l'ordre exact où les choses sont arrivées : ses moments forts, ce que font les gens. Une phrase ne parle jamais d'un moment d'avant celui du plan précédent.
+- Le dernier plan conclut par une conséquence forte. Si la demande fixe un lieu ou un moment, il y revient : ce qui attend ces gens, avec un fait daté de ce moment-là ou juste après.
+- Un fait dont le lieu n'est pas celui de la vidéo reste de côté.
+- Si la demande fixe un lieu ou un moment (« la veille », « à l'aube », « dans un village »), le récit y reste : au moins la moitié des plans s'y passent, avec les faits sur la vie, les maisons, les vêtements et les gestes de ce lieu. Le contexte général tient en un ou deux plans.
+- Laisse de côté les anecdotes hors sujet : films, chansons, livres, autres événements."""
+SCENE = """C'est une RECONSTITUTION, annoncée comme telle, et pas un cours : le spectateur vit ce moment avec des gens anonymes de ce lieu.
+- Tous les plans se passent dans le lieu et au moment demandés, sur une seule durée courte et continue : un geste, un bruit, une attente, une rencontre à chaque plan.
+- Au moins un plan sur deux s'appuie sur un fait prouvé (la maison, l'outil, le repas, le vêtement, la défense), dit en passant, à travers ce que font les gens.
+- La tension de la demande monte jusqu'au dernier plan, qui la montre arriver, avec un fait daté si possible.
+- Jamais de fouilles, de musée, de date d'une autre époque ni de vocabulaire de spécialiste."""
+
+
 def outline(system, brief, found, count, ctx, frame="") -> list[dict]:
     """Avant d'écrire : quels faits raconter, dans quel ordre, et ce que l'on voit. Un plan, un ou deux faits, jamais deux fois le même."""
     from .script import S, _arr, _obj
     by = {f["id"]: f for f in found}
-    count = min(count, len(found))
+    scene = brief.get("_scene")
+    count = count if scene else min(count, len(found))
+    rules = SCENE if scene else ORDER
     r = llm.ask_json(system, f"""Demande : « {brief['prompt']} »
 {frame}
 
@@ -510,24 +565,18 @@ Faits prouvés :
 {chr(10).join(f"{f['id']}. {_line(f)}{' ★' if f.get('force') == 3 else ''}" for f in found)}
 
 Choisis de quoi raconter une histoire en {count} plans, comme un grand documentaire :
-- Le premier ou le deuxième plan dit de quoi l'on parle, par son nom, et quand.
-- Les faits marqués ★ passent avant les autres : ce sont eux que l'on retient. Un contraste entre deux chiffres vaut mieux qu'une description. Un moment décisif est donné avec son heure ou sa date.
-- Ensuite, l'événement lui-même, dans l'ordre exact où les choses sont arrivées : ses moments forts, ce que font les gens. Une phrase ne parle jamais d'un moment d'avant celui du plan précédent.
-- Le dernier plan conclut par une conséquence forte. Si la demande fixe un lieu ou un moment, il y revient : ce qui attend ces gens, avec un fait daté de ce moment-là ou juste après.
-- Un fait dont le lieu n'est pas celui de la vidéo reste de côté.
-- Si la demande fixe un lieu ou un moment (« la veille », « à l'aube », « dans un village »), le récit y reste : au moins la moitié des plans s'y passent, avec les faits sur la vie, les maisons, les vêtements et les gestes de ce lieu. Le contexte général tient en un ou deux plans.
-- Laisse de côté les anecdotes hors sujet : films, chansons, livres, autres événements.
+{rules}
 Pour chaque plan : « faits », les numéros d'un ou deux faits, chacun utilisé une seule fois ; « image », ce que l'on voit pendant ce temps, en une phrase, dans le lieu et au moment du fait.""",
-                     _obj(plans=_arr(_obj(faits=_arr(S, 1, 2), image=S), count, count)), temperature=.3, check=ctx.check)
+                     _obj(plans=_arr(_obj(faits=_arr(S, 0 if scene else 1, 2), image=S), count, count)), temperature=.3, check=ctx.check)
     seen, out = set(), []
     for p in r["plans"]:
         ids = [k for k in dict.fromkeys(x.strip(" .[]") for x in p["faits"]) if k in by and k not in seen]
         seen |= set(ids)
-        out += [{"faits": [by[k] for k in ids], "image": p["image"].strip()}] if ids else []
+        out += [{"faits": [by[k] for k in ids], "image": p["image"].strip()}] if ids or scene and p["image"].strip() else []
     if out and brief.get("_drama"):       # une catastrophe sans sa cause ni son bilan n'est pas racontée
         for role, at in (("cause", min(1, len(out) - 1)), ("bilan", len(out) - 1)):
-            best = max((f for f in found if f.get("role") == role), key=lambda f: f.get("force", 1), default=None)
-            if best and not any(f.get("role") == role for p in out for f in p["faits"]):
+            best = key_fact(found, role)
+            if best and not key_fact([f for p in out for f in p["faits"]], role):
                 out[at]["faits"].append(best)
     return out
 
@@ -541,10 +590,10 @@ def essential(scenes, found, brief):
     key = lambda t: {w[:6] for w in _flat(t).split() if len(w) > 4}
     out = list(scenes)
     for role in ("cause", "bilan"):
-        best = max((f for f in found if f.get("role") == role), key=lambda f: f.get("force", 1), default=None)
+        best = key_fact(found, role)
         if not best:
             continue
-        told = re.search(r"\b(?:morts?|victimes?|p[ée]ri\w*|tu[ée]s?|meurent|perdent la vie)\b", said, re.I) and re.search(r"\d", said) if role == "bilan" else len(key(best["text"]) & key(said)) >= .5 * len(key(best["text"]))
+        told = any(_DEAD.search(t) and re.search(r"\d", t) for t in sentences(said)) if role == "bilan" else len(key(best["text"]) & key(said)) >= .5 * len(key(best["text"]))
         if told:
             continue
         s = new_scene(chapter=out[-1]["chapter"], narration=best["text"], visual=best["text"], motion_prompt="", shot="plan_large", light=out[-1]["light"], ambience=out[-1]["ambience"], sounds_old=True)
@@ -663,7 +712,7 @@ def match_images(system, scenes, ctx, known=""):
 {(chr(10) + 'Ce que l’on sait des lieux et des conditions, à ne pas contredire :' + chr(10) + known) if known else ''}
 
 Pour chacun des {len(part)} plans, dans l'ordre :
-« image » : en anglais, ce qui montre exactement ce que dit sa narration : le sujet dont elle parle, son action, son lieu, son moment, avec le nombre exact de sujets. Une image qui convient déjà est recopiée.
+« image » : en anglais, ce qui montre exactement ce que dit sa narration : le sujet dont elle parle, son action, son lieu, son moment, avec le nombre exact de sujets. Le sujet de la phrase se voit nettement et il est nommé en clair (« the RMS Titanic, a huge ocean liner with four funnels », pas seulement la mer autour). Deux plans voisins montrent des sujets différents. Une image qui convient déjà est recopiée.
 « mouvement » : en anglais, un seul mouvement simple de ce qui est VISIBLE dans cette image. Personne ne bouge dans une image sans personne.""",
                          _obj(plans=_arr(_obj(image=S, mouvement=S), len(part), len(part))), temperature=.4, check=ctx.check)
         for s, v in zip(part, r["plans"]):
@@ -720,15 +769,38 @@ def lone(scenes) -> list[str]:
     return ["Cette actualité vient surtout d'une seule rédaction : recoupe-la avec un autre article avant de publier."]
 
 
+def announce(system, scenes, brief, ctx):
+    """Une reconstitution se dit dès la première phrase : le spectateur sait que les gestes sont imaginés."""
+    from .script import S, _obj
+    first = scenes[0]
+    old = sentences(first["narration"])[0]
+    if re.search(r"\b(?:imagin(?:ons|ez)|reconstitu\w+)\b", first["narration"], re.I):
+        return
+    new = llm.ask_json(system, f"""Demande : « {brief['prompt'][:400]} »
+Première phrase du récit : « {old} »
+Récris-la pour qu'elle commence par « Imaginons » et dise le lieu, l'époque et le moment de la demande, 10 à 22 mots. N'ajoute aucun autre fait.""", _obj(phrase=S), temperature=.4, check=ctx.check)["phrase"].strip()
+    if not re.match(r"imaginons\b", new, re.I) or invented(new, brief["prompt"], None):
+        new = "Imaginons cette scène, reconstituée d'après les sources. " + old
+    first["narration"] = first["narration"].replace(old, new, 1)
+    first["proofs"] = [p for p in first["proofs"] if p["text"] != old or old in new]
+    first["cleared"], first["moved"] = sentences(new) + first["cleared"], True
+
+
 def finish(system, script, scenes, sources, found, brief, ctx) -> tuple[list, list[str]]:
     """Dernière étape du mode vrai : prouver, compléter, redire avec ses mots, accorder les images."""
     from .script import WORDS_PER_SECOND
     want = int(brief["duration"]) * WORDS_PER_SECOND * .92
-    scenes, notes = prove(scenes, sources, ctx, 3, found)
-    scenes = extend(system, scenes, sources, found, want, ctx)
+    scene = brief["prompt"] if brief.get("_scene") else ""
+    scenes, notes = prove(scenes, sources, ctx, 3, found, scene)
+    scenes = scenes if scene else extend(system, scenes, sources, found, want, ctx)
     scenes = trim(essential(scenes, found, brief), want, brief, ctx)
     own_words(scenes, sources, found, ctx)
-    opening(system, scenes, sources, found, brief, ctx)
+    if scene:
+        script["scene"] = scene
+        notes.append("Scène reconstituée : les gestes des gens anonymes sont imaginés, le cadre et les faits viennent des sources.")
+        announce(system, scenes, brief, ctx)
+    else:
+        opening(system, scenes, sources, found, brief, ctx)
     scenes = split(scenes)
     prove_title(script, found, brief, ctx)
     notes += lone(scenes)
@@ -753,7 +825,7 @@ Titre de la vidéo : « {script['title']} »
 
 def recheck(doc, narration, ctx) -> dict:
     """Plan réécrit par une consigne : même exigence. Les textes des sources sont gardés avec le projet pour cela."""
-    kept, _ = prove([{"narration": narration}], doc["sources"], ctx)
+    kept, _ = prove([{"narration": narration}], doc["sources"], ctx, scene=doc["script"].get("scene", ""))
     return {k: v for k, v in kept[0].items() if k != "corrected"}
 
 

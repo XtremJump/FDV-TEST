@@ -304,6 +304,9 @@ def collect(plan, links=(), check=None) -> tuple[list[dict], list[str]]:
             have = {s["url"] for s in out}
             out += [{**s, "kind": "encyclopedie", "date": "", "site": "Wikipédia", "frame": True} for s in research.search(plan["cadre"], per_query=1, total=3, full=True, check=check) if s["url"] not in have]
         online = True
+    except httpx.HTTPStatusError as e:
+        online = True
+        notes.append("Wikipédia limite le nombre de pages lues d'affilée : attends deux ou trois minutes, puis relance." if e.response.status_code == 429 else "Wikipédia ne répond pas.")
     except (httpx.HTTPError, KeyError, ValueError):
         notes.append("Wikipédia ne répond pas.")
     if plan["recent"]:

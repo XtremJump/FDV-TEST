@@ -461,3 +461,42 @@ def test_catastrophe_cause_et_bilan_obligatoires(monkeypatch):
     out = verite.essential(s, f, {"_drama": True})
     assert [x["narration"] for x in out] == ["Le navire quitte Southampton.", "Le navire heurte un iceberg.", "La nuit tombe.", "Près de 1 500 personnes périssent."]
     assert verite.essential(out, f, {"_drama": True}) == out and verite.essential(s, f, {}) == s
+
+
+def test_wikipedia_attente_respectee(monkeypatch):
+    from fdv.engines import research
+    waits, answers = [], [(429, {"retry-after": "34"}), (200, {})]
+
+    class R:
+        def __init__(self, code, headers):
+            self.status_code, self.headers = code, headers
+
+        def raise_for_status(self):
+            assert self.status_code == 200
+
+        def json(self):
+            return {"ok": 1}
+
+    class Client:
+        def get(self, *a, **k):
+            return R(*answers.pop(0))
+    monkeypatch.setattr(research, "_pause", lambda s, c=None: waits.append(s))
+    research._PAGES.clear()
+    assert research._call(Client(), "fr", titles="A") == {"ok": 1} and 35 in waits
+    assert research._call(Client(), "fr", titles="A") == {"ok": 1} and not answers        # déjà lue : aucune nouvelle demande
+    research._PAGES.clear()
+
+
+def test_bilan_exige_un_nombre_de_morts():
+    f = [{"id": "F1", "text": "Le navire coule en moins de 3 heures.", "quote": "q", "source": "S1", "role": "bilan", "force": 3}, {"id": "F2", "text": "Entre 1 490 et 1 520 personnes périssent.", "quote": "q", "source": "S1", "role": "autre", "force": 2}]
+    assert verite.key_fact(f, "bilan")["id"] == "F2" and verite.key_fact(f[:1], "bilan") is None
+
+
+def test_scene_reconstituee_annoncee(monkeypatch):
+    demande_ = "La veille d'une bataille, dans un village gaulois en 52 avant J.-C."
+    assert not verite.invented("Une femme ranime le feu dans la hutte.", demande_, []) and verite.invented("Une femme attend Brennos.", demande_, []) and verite.invented("Trente cavaliers arrivent.".replace("Trente", "30"), demande_, [])
+    monkeypatch.setattr(llm, "ask_json", lambda s, u, schema, **k: {"phrase": "Imaginons un village gaulois, à l'aube, en 52 avant notre ère."} if "phrase" in schema["properties"] else {"genres": ["geste"]} if "genres" in schema["properties"] else {"verdicts": [{"index": 0, "statut": "non_prouve", "preuves": [], "correction": ""}]})
+    kept, cut = verite.prove([script.new_scene(narration="Une femme ranime le feu.")], SRC, Ctx, 3, FAITS, demande_)
+    assert kept[0]["nature"] == "reconstitution" and not cut
+    verite.announce("s", kept, {"prompt": demande_}, Ctx)
+    assert kept[0]["narration"].startswith("Imaginons un village gaulois")
