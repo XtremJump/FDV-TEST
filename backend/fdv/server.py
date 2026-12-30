@@ -341,6 +341,8 @@ def edit_scene(pid, sid, b: dict = Body()):
             elif k == "sounds":
                 v = [x | {"when": x["when"] if x["when"] in script.MOMENTS else "continu"} for x in _rows(v, ("what", "when"))]
             s[k] = v
+        if "ambience" in b:
+            s["ambience_kept"] = True      # choisi à la main : plus jamais remplacé
         if {"ambience", "sounds"} & set(b):
             s["sounds_old"] = False
         elif "visual" in b and b["visual"].strip() != before.strip():

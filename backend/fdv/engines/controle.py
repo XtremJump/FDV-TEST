@@ -134,7 +134,7 @@ _PLACE = """You are a geographer and botanist. Look only at the plants, soil and
 "people": number of persons or large animals in the foreground or middle distance. Do not count tiny or blurred silhouettes far away.
 "zip": true if you see a zip fastener on a garment.
 "fittings": how the clothes are closed (buttons, laces, zip...), and the taps, lamps, sockets and small objects of the room, as you see them."""
-_MODERN = r"\bzip\w*|velcro|plastic|polyester|\bnylon|power outlet|electrical? (?:socket|outlet)|sneakers?|smartphone|\bled\b|wrist ?watch|fluorescent|television"
+_MODERN = r"\bzip\w*|velcro|plastic|polyester|\bnylon|power outlet|light switch|wall switch|wall plug|electrical? (?:socket|outlet)|sneakers?|smartphone|\bled\b|wrist ?watch|fluorescent|television"
 _OLD = r"\b(?:[1-9]\d{2}|1[0-8]\d{2}|19[0-2]\d)\b|avant (?:J|notre)|\bav\. ?J|antiqu|médiév|moyen[- ]âge|gaul|romain|préhist|napol"
 
 

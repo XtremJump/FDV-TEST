@@ -578,14 +578,18 @@ def _match_sounds(ctx, pid):
     ctx.progress(0, "Sons accordés aux nouvelles images")
     for s, r in zip(old, judge(pid, script.sounds_for, old, d["brief"], check=ctx.check) or []):
         def f(x, r=r):
-            x.update(ambience=r["ambience"], sounds=r["sounds"], sounds_old=False)
-            cinema.at_sea(x, next((p for p in d.get("script", {}).get("places", []) if p["id"] == x.get("place")), None))
+            kept = x.get("ambience_kept")
+            x.update(ambience=x["ambience"] if kept else r["ambience"], sounds=script.no_voice(r["sounds"]), sounds_old=False)
+            kept or cinema.at_sea(x, next((p for p in d.get("script", {}).get("places", []) if p["id"] == x.get("place")), None))
         patch_scene(pid, s["id"], f)
 
 
 def _match_motions(ctx, pid, sids):
     d = doc_of(pid)
     old = [s for s in d["scenes"] if s["id"] in sids and s.get("motion_old")]
+    for s in [s for s in old if s.get("dialogue")]:
+        patch_scene(pid, s["id"], lambda x: x.update(motion_prompt="the person speaks, small head movement", motion_old=False))
+    old = [s for s in old if not s.get("dialogue")]
     if not old or not llm.available()[0]:
         return
     ctx.progress(0, "Mouvements accordés aux nouvelles images")

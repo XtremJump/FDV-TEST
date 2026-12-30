@@ -34,9 +34,9 @@ def indoors(s, place=None) -> bool:
     return bool((place or {}).get("inside")) and not re.search(_OUT, place.get("look", ""), re.I)
 
 
-_SEA = r"\b(ocean|open sea|at sea|sea|ships?|liner|steamships?|lifeboats?|icebergs?|underwater|hull|seabed|ship's deck)\b"
+_SEA = r"\b(ocean|open sea|at sea|sea|ships?|liner|steamships?|lifeboats?|icebergs?|underwater|hull|seabed|ship's deck|crashing waves|waves crash\w*|lighthouse)\b"
 _SPACE = r"\b(outer space|spacecraft|spaceships?|space station|from orbit|in orbit|galax(?:y|ies)|nebula|lunar surface|surface of (?:mars|the moon))\b"
-_LAND = r"\b(forests?|trees?|woods?land|meadows?|fields?|villages?|hills?|mountains?|rivers?|lakes?|beach|shores?|coast|cliffs?|harbou?r|port|docks?|quay|island|valley|plains?|street)\b"
+_LAND = r"\b(forests?|trees?|woods?land|meadows?|fields?|villages?|hills?|mountains?|rivers?|lakes?|beach|shores?|coast|cliffs?|harbou?r|port|docks?|quay|island|lighthouse|rocky|valley|plains?|street)\b"
 
 
 def zones(s, place, climats) -> list:

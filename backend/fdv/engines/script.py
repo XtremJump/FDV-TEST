@@ -113,8 +113,10 @@ def compose_prompt(doc, sc) -> str:
     place = next((p for p in doc["script"].get("places", []) if p["id"] == sc.get("place")), None)
     zone = next(iter((doc["script"].get("intent") or {}).get("climats") or []), None)
     # Sans rappel du climat, le générateur dessine par défaut une savane autour d'une hutte.
+    epoch = ((doc["script"].get("intent") or {}).get("epoque") or "").strip()[:60]
+    dated = f"Period: {epoch}, clothes and objects of that time" if epoch and "Period:" not in (place or {}).get("look", "") else ""
     nature = cinema.NATURE.get(next(iter(cinema.zones(sc, place, [zone] if zone else [])), ""), "")
-    bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, place and "Location: " + _no_gear(_brief_look(place["look"]) if sc["shot"] in cinema.CLOSE else place["look"], False).strip().rstrip("."), nature,
+    bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, place and "Location: " + _no_gear(_brief_look(place["look"]) if sc["shot"] in cinema.CLOSE else place["look"], False).strip().rstrip("."), dated, nature,
             _no_gear(sc["light"]) or place and _no_gear(place.get("light", "")), _no_gear(doc["script"].get("look", "")), cinema.DEPTH.get(sc["shot"], "") if kind in REAL_STYLES else "",
             style, REAL if kind in REAL_STYLES else "", sc.get("fix", "").strip().rstrip(".")]
     return ". ".join(b.strip().rstrip(".") for b in bits if b) + ". No text, no watermark, no logo."
@@ -165,6 +167,7 @@ def _system(brief):
             "Décris seulement ce qui existe dans la scène, jamais le tournage : ni caméra, ni objectif, ni équipe, ni pellicule. "
             "Montre le sujet vivant et en action. Squelettes, fossiles ou musée seulement si la narration parle de fouilles ou de restes. "
             "Décris un phénomène par ce qu'il est, sans image toute faite : un impact d'astéroïde est une boule de feu à l'horizon et un rideau de roches projetées, jamais un « mushroom cloud ». "
+            "L'image montre l'état final de l'action : si une lumière devient blanche, elle est déjà blanche. Le mouvement ne change jamais une couleur, un éclairage ni un corps, et une ombre projetée reste immobile pendant que la flamme palpite. "
             "Ne demande jamais de texte écrit dans l'image. Respecte la réalité de l'époque et du lieu : vêtements, architecture, espèces, objets. "
             + ("Tu t'appuies sur les sources fournies et n'inventes ni chiffre, ni date, ni citation. " if factual else "")
             + (f"Nous sommes le {verite.today()}. " + verite.RULES if brief.get("truth") == "vrai" else ""))
@@ -222,8 +225,8 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
 « music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
 « characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, origine, teint, forme du visage, yeux, couleur et coupe des cheveux, barbe, carrure, tenue). Rien n'est laissé au hasard : le générateur choisirait autre chose à chaque plan. Les membres d'une même famille partagent l'origine, le teint, les yeux et la couleur des cheveux, et se distinguent par l'âge, la coupe, la barbe et la tenue. Liste vide sinon.
 « places » : les décors qui reviennent dans plusieurs plans, avec une description fixe en anglais. Commence par la région réelle et son climat, avec ses plantes et son sol (« temperate oak forest of northern Gaul, damp green meadows »), puis : relief, végétation ou architecture, matières, couleurs, objets repères ; « light » : heure et météo ; « inside » : vrai pour un intérieur. Un décor est un seul endroit : l'intérieur d'une hutte et le village autour sont deux décors.
-{'Météo, lune, lumière, mer, matières et objets des décors : ce que disent les sources, jamais le contraire. Ce qu’elles ne disent pas reste simple et neutre.' + chr(10) if true else ''}« facts » : les faits essentiels, chacun avec l'identifiant de sa source (vide si aucune).""",
-                        _obj(title=S, synopsis=S, look=S, music=S, characters=_arr(_obj(name=S, look=S, voice=_enum(["homme", "femme", "homme âgé", "femme âgée", "jeune homme", "jeune femme"])), hi=5),
+{'Météo, lune, lumière, mer, matières et objets des décors : ce que disent les sources, jamais le contraire. Ce qu’elles ne disent pas reste simple et neutre.' + chr(10) if true else ''}« hour » : le moment de la journée commun à toute la vidéo ; « variable » seulement si le récit traverse plusieurs moments ou plusieurs jours. « facts » : les faits essentiels, chacun avec l'identifiant de sa source (vide si aucune).""",
+                        _obj(title=S, synopsis=S, look=S, music=S, hour=_enum([*HOURS, "variable"]), characters=_arr(_obj(name=S, look=S, voice=_enum(["homme", "femme", "homme âgé", "femme âgée", "jeune homme", "jeune femme"])), hi=5),
                              places=_arr(_obj(name=S, look=S, light=S, inside={"type": "boolean"}), hi=6),
                              chapters=_arr(_obj(title=S, summary=S, seconds=I), n_ch, n_ch), facts=_arr(_obj(text=S, source=S), hi=14)), check=ctx.check)
     ids = {s["id"] for s in sources}
@@ -341,14 +344,14 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
             sc[k] = fiction.bare(sc[k])
         for l in sc["dialogue"]:
             l["text"] = re.sub(r"\s*(?:\.\.\.|…)\s*—\s*$", "...", fiction.bare(l["text"], called.get(l["who"], "")))
-        # Une voix générée comme un bruit ajouterait un inconnu dans la scène.
-        sc["sounds"] = [x for x in sc["sounds"] if not re.search(r"\bvoices?\b|whisper|\bspee(?:ch|k)|\bspeaking|\btalking|\bsinging|narrat", x["what"], re.I)]
+        sc["sounds"] = no_voice(sc["sounds"])
     for sc in scenes:
         _still_empty(sc)
     if not factual:
         _quotes(scenes, chars)
     _seen(scenes, chars)
     _same_hour(scenes)
+    _one_hour(plan.get("hour", "variable"), places, scenes)
     _no_bolt(brief, script, scenes)
     if not factual:
         _title(system, script, scenes, ctx)
@@ -462,6 +465,22 @@ def _seen(scenes, chars):
             s["characters"] = s["characters"] + [c["id"] for c in chars if c["id"] not in s["characters"]]
 
 
+HOURS = {"nuit": ("night, dark outside", r"\b(?:sun(?:light|lit|ny|rise|set|beams?)?|daylight|midday|noon|morning|afternoon|dawn|dusk|golden hour|blue sky|bright day|daytime)\b"),
+         "aube": ("early dawn, low soft light", r"\b(?:midday|noon|afternoon|sunset|dusk|night|moonlight|moonlit|midnight)\b"),
+         "jour": ("daytime", r"\b(?:night|moonlight|moonlit|midnight|dawn|dusk)\b"),
+         "crepuscule": ("dusk, last light of the day", r"\b(?:midday|noon|morning|dawn|sunrise|midnight)\b")}
+
+
+def _one_hour(hour, places, scenes):
+    """Une histoire qui se passe la nuit y reste : un phare dessiné en plein jour, puis dans la tempête nocturne, casse la continuité."""
+    if hour not in HOURS:
+        return
+    say, wrong = HOURS[hour]
+    for x in [*places, *scenes]:
+        keep = [c for c in re.split(r"[,;]\s*", x.get("light") or "") if c.strip() and not re.search(wrong, c, re.I)]
+        x["light"] = ", ".join([say] + [c for c in keep if c.lower() not in say])
+
+
 def _same_hour(scenes):
     """Une conversation au même endroit garde sa lumière : sinon il fait nuit sur l'un et plein jour sur l'autre."""
     for a, b in zip(scenes, scenes[1:]):
@@ -539,7 +558,8 @@ def _one_speaker(scenes, chars=()):
                 s["visual"] = f"{name.get(who, 'The speaker')} faces the camera and speaks. {name.get(other, 'The listener')} listens, seen only from behind, out of focus in the foreground. Exactly two people. " + _alone(s["visual"], name.get(who, "The speaker"), [name.get(other)])
             elif runs and s["characters"] == [runs[0][0]["who"]]:
                 who = runs[0][0]["who"]
-                s["visual"] = _alone(s["visual"], name.get(who, "The speaker"), [n for c, n in name.items() if c != who])
+                s["shot"] = "gros_plan"
+                s["visual"] = _alone(s["visual"], name.get(who, "The speaker"), [n for c, n in name.items() if c != who]).rstrip(". ") + ". Three-quarter view of the face, mouth clearly visible"
             out.append(s)
             continue
         for k, run in enumerate(runs):
@@ -679,6 +699,11 @@ Pour chacune : le numéro et la description entière corrigée, en anglais, et �
                 rows[e["index"]]["light"] = e["light"].strip()
 
 
+def no_voice(sounds) -> list:
+    """Une voix générée comme un bruit ajouterait un inconnu dans la scène."""
+    return [x for x in sounds if not re.search(r"\bvoices?\b|whisper|\bspee(?:ch|k)|\bspeaking|\btalking|\bsinging|narrat", x["what"], re.I)]
+
+
 def motions_for(scenes, brief, check=None) -> list[str]:
     """Mouvement d'après l'image seule : celui de l'ancienne image parlerait de choses qui n'y sont plus."""
     return llm.ask_json(_system(brief), "Voici ce que montrent des plans :\n" + "\n".join(f"{k}. {s['visual']}" for k, s in enumerate(scenes)) + f"""
@@ -692,9 +717,9 @@ def sounds_for(scenes, brief, check=None) -> list[dict]:
     out = []
     for i in range(0, len(scenes), 10):
         part = scenes[i:i + 10]
-        out += llm.ask_json(_system(brief), "Voici ce que montrent des plans :\n" + "\n".join(f"{k}. {s['visual']} {s['motion_prompt']}" for k, s in enumerate(part)) + f"""
+        out += llm.ask_json(_system(brief), "Voici ce que montrent des plans :\n" + "\n".join(f"{k}. {s['visual']} {s['motion_prompt']}" + (f" | NARRATION : {s['narration']}" if s['narration'] else "") for k, s in enumerate(part)) + f"""
 
-Pour chacun des {len(part)} plans, dans le même ordre :
+Pour chacun des {len(part)} plans, dans le même ordre, d'après l'image et la narration (une tempête dite s'entend). N'ajoute aucune source de bruit qui n'y est pas.
 « ambience » : le fond sonore réel du lieu montré ({', '.join(f'{k} = {v}' for k, v in AMBIENCES.items())}). « aucune » si rien ne convient.
 « sounds » : les bruits des actions visibles, en anglais, concrets et isolés, avec leur moment dans le plan. Liste vide si rien ne fait de bruit. Jamais de musique ni de voix.""",
                             _obj(shots=_arr(_obj(ambience=_enum(AMBIENCES), sounds=_arr(_obj(what=S, when=_enum(MOMENTS)), hi=3)), len(part), len(part))), temperature=.2, check=check)["shots"]

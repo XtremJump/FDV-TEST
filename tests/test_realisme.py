@@ -842,3 +842,16 @@ def test_fantome_dans_un_lieu_vide(monkeypatch, maison):
     s = script.new_scene(visual="Odile looks at the lamp inside the room", ambience="ville")
     cinema.at_sea(s, {"look": "Round lighthouse lantern room", "inside": True})
     assert s["ambience"] == "aucune"
+
+
+def test_une_seule_heure_et_epoque_partout():
+    """Phare dessiné en plein jour pour une nuit de tempête ; frère en jean parce que son plan n'avait pas de décor."""
+    pl, sc = [{"light": "bright daylight, rain on the glass"}], [script.new_scene(light="warm oil lamp, morning sun"), script.new_scene()]
+    script._one_hour("nuit", pl, sc)
+    assert pl[0]["light"] == "night, dark outside, rain on the glass" and sc[0]["light"] == "night, dark outside, warm oil lamp" and sc[1]["light"] == "night, dark outside"
+    script._one_hour("variable", pl, sc)
+    assert sc[1]["light"] == "night, dark outside"
+    d = {"brief": {"style": "photorealiste"}, "script": {"characters": [], "places": [], "intent": {"climats": ["tempere"], "epoque": "fin du XIXe siècle"}}}
+    p = script.compose_prompt(d, script.new_scene(visual="A man lies on rocks below a lighthouse as waves crash"))
+    assert "Period: fin du XIXe siècle" in p and "oak" not in p
+    assert [x["what"] for x in script.no_voice([{"what": "soft whispers"}, {"what": "rain on glass"}])] == ["rain on glass"]
