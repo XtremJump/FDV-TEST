@@ -439,6 +439,8 @@ def _shoot(ctx, pid, sid, take, calm=False) -> list:
             else:
                 # Une seconde prise abandonne la consigne de mouvement : c'est elle qui fait apparaître des choses (« soldiers standing » dans une vallée vide).
                 still = ". Very little happens: only the slightest natural movement, every object stays exactly where it is, nothing enters the picture" + ("" if script.peopled(s) else ". The place is completely deserted") if calm else ""
+                if p and not calm:      # sans cela, chaque morceau rejoue le geste : l'homme rentre son bois, puis ressort avec
+                    still = ". This is the next moment: the movement already under way goes on in the same direction, slows down and comes to rest, nobody turns back or starts again"
                 r = comfy.clip((script.motion_prompt({**s, "motion_prompt": ""}) if calm else c["prompt"]) + still, fmt, seed, src, f, ctx)
             db.log_generation(pid, sid, "vidéo", c["engine"], r["seconds"], r["vram_mb"])
         files.append(f)

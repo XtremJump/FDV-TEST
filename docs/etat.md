@@ -38,6 +38,7 @@
 - Modes « Histoire vraie » et « Histoire inventée » sur ce même PC (30 décembre 2026) :
   - Titanic (vraie) : vidéo complète bonne, après correction à la main de 3 phrases et de 5 images. Au dernier essai du scénario, 11 citations sur 11 retrouvées mot pour mot dans les pages lues, mais un brouillard inventé et des redites. Corrigé depuis, pas encore repassé sur le PC.
   - Phare (inventée) : vidéo complète de 38 s bonne, après correction à la main de 6 plans. Dernier scénario presque bon : même heure et même époque partout.
+  - Village gaulois (vraie) : 30,9 s en 1 h 24, narration bonne sans retouche. Titre, décors et tenues corrigés à la main, dernier plan redessiné quatre fois : le contrôle avait laissé passer des vitres et un sweat à capuche. Contrôle et consignes corrigés depuis, pas encore repassés sur le PC.
   - Contrôle des prises : chute de glace acceptée 4 fois sur 4, passant fantôme refusé 4 fois sur 4. Des images fausses passent encore parfois : hélices sur un pont, interrupteur moderne, faisceau partant du milieu d'une tour.
 
 ## Pas encore vérifié

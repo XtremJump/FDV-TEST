@@ -120,7 +120,7 @@ _GUIDE = """Work in this order.
  severity: 3 = any viewer would notice at once, 2 = noticeable on a second look, 1 = minor. "detail" and "where" in French, one short phrase each. Empty list if nothing is wrong.
 4. "matches": does it show the main subject and action of the request?
 5. "realism": 0 to 10, 10 = indistinguishable from a real photograph.
-6. "fix": one short English phrase to ADD to the generation prompt so the worst defect disappears, stated positively (what must be seen, with exact numbers). Empty if no defect.
+6. "fix": one short English phrase to ADD to the generation prompt so the worst defect disappears, stated positively (only what must be seen, with exact numbers; never name the thing to remove). Empty if no defect.
 Every "where" and "detail" is written in French."""
 
 
@@ -133,23 +133,33 @@ _PLACE = """You are a geographer and botanist. Look only at the plants, soil and
 "climate": the climate zone where such a landscape exists. "second": another possible zone, or the same one.
 "people": number of persons or large animals in the foreground or middle distance. Do not count tiny or blurred silhouettes far away.
 "zip": true if you see a zip fastener on a garment.
+"garments": the clothes and headgear of the people, by their usual names. "glass": true if a window of a building has glass panes.
 "fittings": how the clothes are closed (buttons, laces, zip...), and the taps, lamps, sockets and small objects of the room, as you see them."""
 _MODERN = r"\bzip\w*|velcro|plastic|polyester|\bnylon|power outlet|light switch|wall switch|wall plug|electrical? (?:socket|outlet)|sneakers?|smartphone|\bled\b|wrist ?watch|fluorescent|television"
 _OLD = r"\b(?:[1-9]\d{2}|1[0-8]\d{2}|19[0-2]\d)\b|avant (?:J|notre)|\bav\. ?J|antiqu|médiév|moyen[- ]âge|gaul|romain|préhist|napol"
+_BEFORE = r"\b(?:[1-9]\d{2}|1[0-7]\d{2})\b|avant (?:J|notre)|\bav\. ?J|antiqu|médiév|moyen[- ]âge|gaul|romain|préhist|âge d[ue]"       # avant les vêtements d'usine
+_ANCIENT = r"avant (?:J|notre)|\bav\. ?J|gaul|préhist|néolith|âge d[ue]"       # ni vitres ni colombages ; Rome avait déjà quelques vitres
+_SEWN = r"\b(?:hoodies?|hooded (?:sweat\w*|jackets?)|sweat ?shirts?|t-?shirts?|jeans|denim|tracksuits?|baseball caps?|fedoras?|trench ?coats?|puffer|parkas?|neckties?)\b"
+_NEGATIVE = r"\b(?:remove|delete|erase|eliminate|avoid|without|instead|replace|get rid|do not|don't|not|no|never|fewer|less)\b"
+
+
+def _positive(fix) -> str:
+    """« remove all glass bottles » fait dessiner des bouteilles : le générateur ne comprend que ce qu'on doit voir."""
+    return ". ".join(x.strip() for x in re.split(r"[.;,]\s+|[.;,]$", fix) if x.strip() and not re.search(_NEGATIVE, x, re.I))
 
 
 def _place(r, view, climates, asked, check=None, period=""):
     """Le lieu et le nombre de sujets sont regardés à part, sans dire au modèle ce qu'on attend : sinon il répond ce qu'on espère. La comparaison est faite ici."""
     from .script import I, S, _enum, _obj
     zones = [k for k in CLIMATES if k not in ("espace", "mer") or k in climates]      # sinon un village poussiéreux devient « espace »
-    p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(zones), second=_enum(zones), people=I, zip={"type": "boolean"}, fittings=S), temperature=.1, check=check, images=[view], limit=600,
-                     silent={"trees": "", "ground": "", "walls": "", "climate": "invisible", "second": "invisible", "people": asked, "zip": False, "fittings": ""})
+    p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(zones), second=_enum(zones), people=I, zip={"type": "boolean"}, garments=S, glass={"type": "boolean"}, fittings=S), temperature=.1, check=check, images=[view], limit=600,
+                     silent={"trees": "", "ground": "", "walls": "", "climate": "invisible", "second": "invisible", "people": asked, "zip": False, "garments": "", "glass": False, "fittings": ""})
     if climates == ["mer"]:
         # En pleine mer, le modèle répond par la température (« continental froid ») : seule la terre ferme est une erreur.
         ashore = re.search(r"(?<!no )(?<!without )(?<!not )\b(?:trees?|oaks?|palms?|grass|bushes|forest|meadow|soil|sand)\b", f"{p['trees']} . {p['ground']}", re.I)
         if ashore:
             r["defects"].append({"kind": "lieu", "where": "", "detail": "de la terre ferme en pleine mer", "severity": 2})
-            r["fix"] = "open water all around, no land" + (". " + r["fix"] if r["fix"] else "")
+            r["fix"] = "open water all around up to the horizon" + (". " + r["fix"] if r["fix"] else "")
     elif climates and "invisible" != p["climate"] and not {p["climate"], p["second"]} & set(climates):
         r["defects"].append({"kind": "lieu", "where": "", "detail": f"paysage de type {p['climate']}", "severity": 2})
         r["fix"] = ". ".join(x for x in (CLIMATES[climates[0]].split(": ", 1)[-1], r["fix"].strip()) if x)
@@ -164,6 +174,16 @@ def _place(r, view, climates, asked, check=None, period=""):
     if old and new:
         r["defects"].append({"kind": "epoque", "where": "", "detail": f"détail moderne : {new[0].lower()}", "severity": severe})
         r["fix"] = "clothes closed only with buttons or laces, fittings of the period" + (". " + r["fix"] if r["fix"] else "")
+    said = lambda rx, text: next((m[0].lower() for m in re.finditer(rx, text, re.I) if not re.search(r"\b(?:no|without|not|nor)\b[^.;,]*$", text[:m.start()], re.I)), None)
+    sewn = re.search(_BEFORE, period, re.I) and said(_SEWN, p.get("garments", ""))
+    if sewn:
+        r["defects"].append({"kind": "epoque", "where": "", "detail": f"vêtement moderne : {sewn}", "severity": 3})
+        r["fix"] = "hand-woven clothes of the period on every person" + (". " + r["fix"] if r["fix"] else "")
+    if re.search(_ANCIENT, period, re.I):
+        built = "vitres" if p.get("glass") else "colombages" if said(r"half[- ]timber\w*|timber[- ]fram\w+", p.get("walls", "")) else None
+        if built:
+            r["defects"].append({"kind": "epoque", "where": "", "detail": f"maison d'une autre époque : {built}", "severity": 3})
+            r["fix"] = "walls of smooth earth daub, small openings closed by wooden shutters, thatched roofs" + (". " + r["fix"] if r["fix"] else "")
     # Les deux comptes doivent être faux : chacun se trompe parfois seul. Un objet demandé (« one bowl ») n'est pas une personne.
     if 0 < asked <= 8 and p["people"] != asked and len(r.get("subjects", [])) not in (0, asked):
         r["defects"] = [d for d in r["defects"] if d["kind"] != "sujet"]
@@ -263,7 +283,7 @@ def review_image(src, wanted, *, avoid=(), refs=(), climates=(), photo=True, che
         if photo and p.get("people", 0) > 0:
             _heads(r, views[1:3], check)
         _count(r, views, check)
-    return {"score": score(r, tech, photo, strict=True), "defects": r["defects"], "fix": r["fix"].strip()[:200], "tech": tech, "seen": r["seen"], "realism": r["realism"], "matches": r["matches"]}
+    return {"score": score(r, tech, photo, strict=True), "defects": r["defects"], "fix": _positive(r["fix"])[:200], "tech": tech, "seen": r["seen"], "realism": r["realism"], "matches": r["matches"]}
 
 
 def prefer(files, wanted, *, photo=True, check=None) -> int | None:

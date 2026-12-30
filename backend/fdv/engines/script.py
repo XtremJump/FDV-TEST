@@ -122,6 +122,9 @@ def compose_prompt(doc, sc) -> str:
     epoch = _era((doc["script"].get("intent") or {}).get("epoque"))
     around = place and _no_gear(_brief_look(place["look"]) if sc["shot"] in cinema.CLOSE else place["look"], False).strip().rstrip(".") or ""      # en gros plan, la fin du décor est coupée, et l'époque avec
     dated = f"Period: {epoch}, clothes and objects of that time" if epoch and "Period:" not in around else ""
+    # Les gens sans fiche n'avaient aucune tenue : un enfant gaulois sortait en sweat à capuche.
+    worn = str((doc["script"].get("intent") or {}).get("tenues") or "").strip().rstrip(".")
+    dated = ". ".join(x for x in (dated, worn and epoch and not who and peopled(sc) and "People wear " + worn) if x)
     nature = cinema.NATURE.get(next(iter(cinema.zones(sc, place, [zone] if zone else [])), ""), "")
     bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, around and "Location: " + around, dated, nature,
             _no_gear(sc["light"]) or place and _no_gear(place.get("light", "")), _no_gear(doc["script"].get("look", "")), cinema.DEPTH.get(sc["shot"], "") if kind in REAL_STYLES else "",
@@ -240,7 +243,7 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
     ids = {s["id"] for s in sources}
     chars = [{"id": new_id(), "name": c["name"], "look": c["look"], "voice": v} for c, v in zip(plan["characters"], cast([_gender(c["voice"], c["look"]) for c in plan["characters"]], brief["voice"]))]
     when = _era(intent.get("epoque"))       # sans l'époque, une ferme de 1920 reçoit une baie vitrée et un robinet moderne
-    places = [{"id": new_id(), **p, "look": p["look"].strip().rstrip(".") + (f". Period: {when}, only objects, windows and fittings of that time" if when else "")} for p in plan["places"]]
+    places = [{"id": new_id(), **p, "look": p["look"].strip().rstrip(".") + (f". Period: {when}, only objects and fittings of that time" if when else "")} for p in plan["places"]]
     # Personnages et décors choisis d'avance dans la bibliothèque : ils gardent leur image et leur voix.
     chars, places = [_merge(kept, new) for kept, new in ((brief.get("_characters") or [], chars), (brief.get("_places") or [], places))]
     script = {"title": plan["title"].strip(), "synopsis": plan["synopsis"], "look": plan["look"], "music": plan["music"], "characters": chars, "places": places, "intent": intent,

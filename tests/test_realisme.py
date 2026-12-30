@@ -873,3 +873,29 @@ def test_replique_en_gros_plan_epoque_et_heroine():
     sc = [script.new_scene(visual="The woman steps back"), script.new_scene(visual="A crowd of men")]
     script._seen(sc, c)
     assert sc[0]["characters"] == ["a"] and not sc[1]["characters"]
+
+
+def test_anachronismes_vus_et_consigne_positive(monkeypatch):
+    vu = {"trees": "", "ground": "", "walls": "half-timbered walls", "climate": "invisible", "second": "invisible", "people": 1, "zip": False, "garments": "grey hoodie, wool trousers", "glass": True, "fittings": ""}
+    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: vu)
+    def voir(period):
+        r = {"defects": [], "matches": True, "realism": 9, "fix": "", "subjects": [{}]}
+        controle._place(r, "", [], 1, period=period)
+        return controle.words(r)
+    gaule = voir("Gaule, 52 av. J.-C.")
+    assert "hoodie" in gaule and "vitres" in gaule
+    assert not voir("2024, Paris") and "vitres" not in voir("1789, Paris")
+    vu.update(garments="linen tunic, no hoodie", glass=False, walls="earth daub, not half-timbered")
+    assert not voir("Gaule, 52 av. J.-C.")
+    assert controle._positive("remove all modern glass bottles") == ""
+    assert controle._positive("clay jugs on the table, no glass bottles. exactly 2 people") == "clay jugs on the table. exactly 2 people"
+
+
+def test_tenues_des_anonymes():
+    sc = script.new_scene(visual="A man carries dry wood", shot="plan_moyen")
+    doc = {"brief": {"style": "photorealiste"}, "script": {"characters": [{"id": "a", "name": "Ana", "look": "red dress"}], "places": [], "look": "", "intent": {"epoque": "Gaule, 52 av. J.-C.", "tenues": "checked wool cloaks, trousers"}}}
+    assert "People wear checked wool cloaks" in script.compose_prompt(doc, sc)
+    assert "People wear" not in script.compose_prompt(doc, {**sc, "characters": ["a"]})
+    assert "People wear" not in script.compose_prompt(doc, {**sc, "visual": "Smoke over thatched roofs"})
+    assert cinema.indoors({"visual": "Interior of a house, a woman in a plain wool dress"})
+    assert not cinema.indoors({"visual": "A plain wool dress on an open plain"})

@@ -124,9 +124,10 @@ Type : {TYPES.get(brief['type'], ('',))[0]}. Durée : {brief['duration']} second
 Remplis la fiche en français, en quelques mots par champ. Ce que la demande ne dit pas, choisis-le de façon cohérente avec l'époque, le lieu et les connaissances scientifiques. Si aucun pays n'est dit ni évident, l'histoire se passe en France, avec des maisons, des objets et des prénoms de là-bas.
 « exigences » : chaque chose expressément demandée qui doit se voir ou s'entendre, une par ligne, sans rien ajouter.
 « erreurs_a_eviter » : 4 à 8 erreurs visuelles précises et probables pour CE sujet (anachronisme, espèce d'une autre époque, mauvaise échelle, phénomène impossible), en anglais, sous forme de groupes nominaux courts.
+« tenues » : en anglais, 40 mots au plus, ce que portent les gens ordinaires de cette époque et de ce lieu : hommes, femmes, enfants, combattants s'il y en a. Coupe, matière, couleurs, coiffure, chaussures, seulement des vêtements attestés, décrits par ce qu'on voit. Vide s'il n'y a personne.
 « climats » : le ou les climats où se passent les extérieurs, le principal d'abord (le nord de la Gaule est « tempere »). Un seul si le lieu est unique. Liste vide si tout est en intérieur.
 « choix » : si un mot de la demande a plusieurs sens, le sens retenu. Liste vide sinon.""",
-                     _obj(**{k: S for k in FIELDS}, exigences=_arr(S, hi=12), erreurs_a_eviter=_arr(S, hi=8), choix=_arr(S, hi=4), climats=_arr(_enum(CLIMATES), hi=3)), temperature=.2, check=ctx.check)
+                     _obj(**{k: S for k in FIELDS}, tenues=S, exigences=_arr(S, hi=12), erreurs_a_eviter=_arr(S, hi=8), choix=_arr(S, hi=4), climats=_arr(_enum(CLIMATES), hi=3)), temperature=.2, check=ctx.check)
     return {k: v.strip() if isinstance(v, str) else [x.strip() for x in v if x.strip()] for k, v in r.items()}
 
 

@@ -327,6 +327,9 @@ def _rows(rows, keys):
     return [{k: str(x.get(k, ""))[:600] for k in keys} for x in rows]
 
 
+CHOICES = {"ambience": synth.AMBIENCES, "shot": script.SHOTS, "camera": script.CAMERAS, "transition": script.TRANSITIONS}
+
+
 @app.patch("/api/projects/{pid}/scenes/{sid}")
 def edit_scene(pid, sid, b: dict = Body()):
     def f(d):
@@ -340,6 +343,8 @@ def edit_scene(pid, sid, b: dict = Body()):
                 v = [x for x in _rows(v, ("who", "text", "emotion")) if x["who"] in known]
             elif k == "sounds":
                 v = [x | {"when": x["when"] if x["when"] in script.MOMENTS else "continu"} for x in _rows(v, ("what", "when"))]
+            elif k in CHOICES and v and v not in CHOICES[k]:
+                raise UserError(f"Valeur inconnue pour ce réglage : {v[:40]}")
             s[k] = v
         if "ambience" in b:
             s["ambience_kept"] = True      # choisi à la main : plus jamais remplacé

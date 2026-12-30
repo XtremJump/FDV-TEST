@@ -21,7 +21,7 @@ NATURE = {"tempere": "temperate European landscape, oak and beech trees, damp gr
           "desert": "desert landscape, sand and bare rock", "savane": "African savanna landscape, dry yellow grass, acacia trees", "tropical": "tropical landscape, lush dense vegetation"}
 
 
-_OUT = r"\b(outdoors?|outside|exterior|forests?|trees?|woods?land|meadows?|fields?|palisades?|villages?|streets?|hills?|mountains?|rivers?|sea|beach|sky|horizon|landscape|plains?|valley|courtyard)\b"
+_OUT = r"\b(outdoors?|outside|exterior|forests?|trees?|woods?land|meadows?|fields?|palisades?|villages?|streets?|hills?|mountains?|rivers?|sea|beach|sky|horizon|landscape|plains|(?:open|grassy|vast|flat|dusty|wide|snowy|green) plain|valley|courtyard)\b"
 _IN = r"\b(indoors?|interior|rooms?|kitchen|bedroom|corridor|hallway|cellar|cave|(?:great|dining|entrance|banquet|town) hall|saloon|cabin interior|(?:ship's|first-class|third-class) cabin|inside (?:a|an|the|of)\b.{0,60}?(?:hut|house|hall|room|tent|cabin|building|workshop|cave|ship|liner|vessel|hull|submarine))\b"
 
 
@@ -36,7 +36,7 @@ def indoors(s, place=None) -> bool:
 
 _SEA = r"\b(ocean|open sea|at sea|sea|ships?|liner|steamships?|lifeboats?|icebergs?|underwater|hull|seabed|ship's deck|crashing waves|waves crash\w*|lighthouse)\b"
 _SPACE = r"\b(outer space|spacecraft|spaceships?|space station|from orbit|in orbit|galax(?:y|ies)|nebula|lunar surface|surface of (?:mars|the moon))\b"
-_LAND = r"\b(forests?|trees?|woods?land|meadows?|fields?|villages?|hills?|mountains?|rivers?|lakes?|beach|shores?|coast|cliffs?|harbou?r|port|docks?|quay|island|lighthouse|rocky|valley|plains?|street)\b"
+_LAND = r"\b(forests?|trees?|woods?land|meadows?|fields?|villages?|hills?|mountains?|rivers?|lakes?|beach|shores?|coast|cliffs?|harbou?r|port|docks?|quay|island|lighthouse|rocky|valley|plains|(?:open|grassy|vast|flat|dusty|wide|snowy|green) plain|street)\b"
 
 
 def zones(s, place, climats) -> list:
