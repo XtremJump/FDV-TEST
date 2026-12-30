@@ -185,7 +185,7 @@ def write(brief, sources, ctx) -> tuple[dict, list]:
     ctx.progress(.08, "Compréhension de la demande")
     intent = demande.analyse(brief, "" if true else src, ctx)       # sinon les détails des sources passent pour des exigences
     sheet, spoken = demande.brief_text(intent), talks(brief)
-    story = fiction.bible(system, brief, sheet, ctx) if brief.get("truth") == "invente" else None
+    story = fiction.bible(system, brief, sheet, ctx, round(total / shot_seconds(brief))) if brief.get("truth") == "invente" else None
     if story:
         sheet += "\n\nProjet de l'histoire, à suivre exactement :\n" + fiction.text(story)
     acts = verite.outline(system, brief, found, max(1, round(total / shot_seconds(brief))), ctx) if true else []
@@ -285,7 +285,9 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         _framing(sc)
     if not factual:
         _hush(scenes)
-    clear = not story or fiction.understood(system, story, scenes, chars, ctx)
+    clear = not story or fiction.understood(system, story, scenes, chars, ctx, 0 if brief["type"] in ("musical", "film") else int(total * WORDS_PER_SECOND * .92))
+    if story:
+        fiction.close(story, scenes)
     _polish(brief, scenes, ctx)
     if factual:
         _review(system, brief, scenes, src, ctx)

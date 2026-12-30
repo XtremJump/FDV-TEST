@@ -15,10 +15,10 @@ NAMES = ("Mahaut Perrine Solveig Odile Capucine Yvonne Nadège Bérénice Fanta 
 def _schema():
     from .script import S, _arr, _obj
     return _obj(promesse=S, regles=_arr(S, 1, 6), personnages=_arr(_obj(nom=S, role=S, veut=S, cache=S), hi=5), lieux=_arr(S, 1, 5),
-                chronologie=_arr(_obj(moment=S, evenement=S, cause=S), 3, 12), indices=_arr(_obj(pose=S, resolution=S), hi=4), fin=S)
+                chronologie=_arr(_obj(moment=S, evenement=S, cause=S), 3, 12), indices=_arr(_obj(pose=S, resolution=S), hi=4), fin=S, derniere_phrase=S)
 
 
-def bible(system, brief, sheet, ctx) -> dict:
+def bible(system, brief, sheet, ctx, shots=6) -> dict:
     ctx.progress(.1, "Histoire : personnages, causes et fin")
     first = llm.ask_json(system, f"""Demande : « {brief['prompt']} »
 Durée : {brief['duration']} secondes.
@@ -28,9 +28,10 @@ Invente l'histoire AVANT de l'écrire, à la taille de cette durée : un seul fi
 « promesse » : la question que se pose le spectateur dès les premières secondes.
 « regles » : ce qui est possible et impossible dans ce monde (époque, techniques, magie, distances). Tout le récit s'y tient.
 « personnages » : nom, rôle, ce qu'il veut, ce qu'il cache ou ignore (vide si rien).
-« chronologie » : les événements dans l'ordre où ils arrivent, chacun causé par un précédent. Aucun hasard ne sauve un personnage.
+« chronologie » : {max(3, min(12, shots))} événements au plus, dans l'ordre où ils arrivent, chacun causé par un précédent. Aucun hasard ne sauve un personnage.
 « indices » : ce qui est posé tôt et sa résolution plus tard.
-« fin » : ce qui arrive exactement, sous les yeux du spectateur, et pourquoi c'était inévitable.
+« fin » : un seul fait précis, sous les yeux du spectateur, en une phrase simple. Il répond à la question du début et découle du dernier événement. Pas de morale, pas de « prouvant que », pas de deuxième révélation.
+« derniere_phrase » : la phrase exacte que dira le narrateur à la fin, 8 à 18 mots. Elle dit ce fait clairement, pour quelqu'un qui n'a rien lu d'autre, et donne envie de revoir le début.
 Chaque événement se voit ou s'entend : un geste, une parole précise, un objet, un fait. Interdits : « elle comprend que », « une certitude », « son destin », les symboles et les états d'âme à la place d'une action.
 Écris les paroles et les questions importantes mot pour mot. La fin apporte une information nouvelle qui change le sens du début.
 Prénoms possibles, si l'époque et le pays le permettent : {', '.join(random.sample(NAMES, 8))}. N'utilise aucune personne réelle.""", _schema(), temperature=.9, check=ctx.check)
@@ -38,7 +39,7 @@ Prénoms possibles, si l'époque et le pays le permettent : {', '.join(random.sa
 
 {text(first)}
 
-Relis-le en scripte sévère : effet sans cause, personnage qui sait ce qu'il ne peut pas savoir, règle violée, horaire ou lieu impossible, indice sans résolution, fin qui ne répond pas à la promesse, trop d'événements pour la durée, événement abstrait que l'on ne peut ni filmer ni raconter en une phrase.
+Relis-le en scripte sévère : effet sans cause, personnage qui sait ce qu'il ne peut pas savoir, règle violée, horaire ou lieu impossible, indice sans résolution, fin qui ne répond pas à la promesse, fin qui demande une explication, dernière phrase qui ne dit pas la fin, trop d'événements pour la durée, événement abstrait que l'on ne peut ni filmer ni raconter en une phrase.
 Rends le projet entier, corrigé. Ce qui tient déjà reste identique.""", _schema(), temperature=.3, check=ctx.check))
 
 
@@ -49,7 +50,7 @@ def text(b) -> str:
     return "\n".join([f"Question du spectateur : {b['promesse']}", "Règles du monde : " + " ; ".join(b["regles"]),
                       "Personnages : " + " ; ".join(f"{p['nom']}, {p['role']}, veut {p['veut']}" + (f", cache ou ignore {p['cache']}" if p["cache"] else "") for p in b["personnages"]),
                       "Lieux : " + " ; ".join(b["lieux"]), "Chronologie :"] + [f"  {k + 1}. {e['moment']} : {e['evenement']} (parce que {e['cause']})" for k, e in enumerate(b["chronologie"])]
-                     + [f"Indice : {i['pose']}. Résolution : {i['resolution']}" for i in b["indices"]] + [f"Fin : {b['fin']}"])
+                     + [f"Indice : {i['pose']}. Résolution : {i['resolution']}" for i in b["indices"]] + [f"Fin : {b['fin']}"] + ([f"Dernière phrase du narrateur : « {b['derniere_phrase']} »"] if b.get("derniere_phrase") else []))
 
 
 def part(b, k, n) -> str:
@@ -58,7 +59,7 @@ def part(b, k, n) -> str:
     mine = ev[k * len(ev) // n:(k + 1) * len(ev) // n]
     t = "Cette partie raconte, dans l'ordre et clairement : " + " ; ".join(e["evenement"] for e in mine) + "." if mine else ""
     if k == n - 1:
-        t += f" Le dernier plan raconte la fin : {b['fin']}"
+        t += f" Le dernier plan montre et raconte la fin : {b['fin']}" + (f" Sa narration se termine par cette phrase exacte : « {b['derniere_phrase']} »" if b.get("derniere_phrase") else "")
     return t + " Le spectateur ne connaît pas le projet : ce qui n'est ni dit ni montré n'existe pas pour lui. Dis qui fait quoi, et ce que cela provoque."
 
 
@@ -78,7 +79,18 @@ def rename(b) -> dict:
     return json.loads(t)
 
 
-def understood(system, b, scenes, chars, ctx) -> bool:
+def close(b, scenes):
+    """La dernière phrase prévue est toujours dite : c'est elle qui donne la fin."""
+    from .verite import _flat
+    end, last = (b.get("derniere_phrase") or "").strip(" «»"), next((s for s in reversed(scenes) if s["narration"].strip()), None)
+    if not end or not last or last is not scenes[-1]:
+        return
+    have, want = set(_flat(last["narration"]).split()), set(_flat(end).split())
+    if want and len(want & have) / len(want) < .7:
+        last["narration"] = last["narration"].strip() + " " + end
+
+
+def understood(system, b, scenes, chars, ctx, words=0) -> bool:
     """Un lecteur qui ne connaît pas le projet raconte ce qu'il a compris. Si un événement ou la fin lui échappe, tout le texte est repris. Rend vrai quand l'histoire est claire."""
     from .script import I, S, _arr, _obj
     for tour in range(3):
@@ -108,7 +120,7 @@ Texte actuel, ligne par ligne :
 
 Un spectateur n'a pas compris : {' ; '.join(ev[k]['evenement'] if k < len(ev) else 'la fin, ' + b['fin'] for k in miss)}
 Réécris les {len(rows)} lignes, dans le même ordre, pour que toute l'histoire soit claire : chaque plan raconte un fait précis, le dernier raconte la fin. Remplace les phrases d'atmosphère par ce qui arrive.
-Longueur proche de l'actuelle, une ou deux phrases courtes par ligne. Français pour les paroles, anglais pour IMAGE, sans étiquette. L'image montre l'action racontée.""", _obj(lignes=_arr(S, len(rows), len(rows))), temperature=.5, check=ctx.check)["lignes"]
+{f"Narration et dialogues : environ {words} mots en tout, une ou deux phrases par ligne." if words else "Longueur proche de l'actuelle, une ou deux phrases courtes par ligne."} Français pour les paroles, anglais pour IMAGE, sans étiquette. L'image montre l'action racontée.""", _obj(lignes=_arr(S, len(rows), len(rows))), temperature=.5, check=ctx.check)["lignes"]
         for (k, x, key, _), new in zip(rows, fix):
             if new.strip():
                 scenes[k]["sounds_old"] = scenes[k].get("sounds_old") or key == "visual" and new.strip() != x[key]
