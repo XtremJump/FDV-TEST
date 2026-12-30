@@ -104,6 +104,12 @@ def _brief_look(look) -> str:
     return ", ".join(re.split(r"[,.;:]\s+", look)[:2])
 
 
+def _era(text) -> str:
+    """Époque courte, jamais coupée au milieu d'un mot."""
+    text = (text or "").strip()
+    return text if len(text) <= 60 else re.split(r"[,;(]", text[:60])[0].strip() if re.search(r"[,;(]", text[:60]) else text[:60].rsplit(" ", 1)[0]
+
+
 def compose_prompt(doc, sc) -> str:
     """Description complète envoyée au générateur d'images. Personnages et décor y sont répétés mot pour mot d'un plan à l'autre : c'est la mémoire visuelle."""
     kind = doc["brief"]["style"]
@@ -113,10 +119,11 @@ def compose_prompt(doc, sc) -> str:
     place = next((p for p in doc["script"].get("places", []) if p["id"] == sc.get("place")), None)
     zone = next(iter((doc["script"].get("intent") or {}).get("climats") or []), None)
     # Sans rappel du climat, le générateur dessine par défaut une savane autour d'une hutte.
-    epoch = ((doc["script"].get("intent") or {}).get("epoque") or "").strip()[:60]
-    dated = f"Period: {epoch}, clothes and objects of that time" if epoch and "Period:" not in (place or {}).get("look", "") else ""
+    epoch = _era((doc["script"].get("intent") or {}).get("epoque"))
+    around = place and _no_gear(_brief_look(place["look"]) if sc["shot"] in cinema.CLOSE else place["look"], False).strip().rstrip(".") or ""      # en gros plan, la fin du décor est coupée, et l'époque avec
+    dated = f"Period: {epoch}, clothes and objects of that time" if epoch and "Period:" not in around else ""
     nature = cinema.NATURE.get(next(iter(cinema.zones(sc, place, [zone] if zone else [])), ""), "")
-    bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, place and "Location: " + _no_gear(_brief_look(place["look"]) if sc["shot"] in cinema.CLOSE else place["look"], False).strip().rstrip("."), dated, nature,
+    bits = [SHOTS.get(sc["shot"], ("", ""))[1], _no_gear(sc["visual"], False).strip().rstrip("."), who, around and "Location: " + around, dated, nature,
             _no_gear(sc["light"]) or place and _no_gear(place.get("light", "")), _no_gear(doc["script"].get("look", "")), cinema.DEPTH.get(sc["shot"], "") if kind in REAL_STYLES else "",
             style, REAL if kind in REAL_STYLES else "", sc.get("fix", "").strip().rstrip(".")]
     return ". ".join(b.strip().rstrip(".") for b in bits if b) + ". No text, no watermark, no logo."
@@ -232,7 +239,7 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
                              chapters=_arr(_obj(title=S, summary=S, seconds=I), n_ch, n_ch), facts=_arr(_obj(text=S, source=S), hi=14)), check=ctx.check)
     ids = {s["id"] for s in sources}
     chars = [{"id": new_id(), "name": c["name"], "look": c["look"], "voice": v} for c, v in zip(plan["characters"], cast([_gender(c["voice"], c["look"]) for c in plan["characters"]], brief["voice"]))]
-    when = intent.get("epoque", "").strip()[:60]       # sans l'époque, une ferme de 1920 reçoit une baie vitrée et un robinet moderne
+    when = _era(intent.get("epoque"))       # sans l'époque, une ferme de 1920 reçoit une baie vitrée et un robinet moderne
     places = [{"id": new_id(), **p, "look": p["look"].strip().rstrip(".") + (f". Period: {when}, only objects, windows and fittings of that time" if when else "")} for p in plan["places"]]
     # Personnages et décors choisis d'avance dans la bibliothèque : ils gardent leur image et leur voix.
     chars, places = [_merge(kept, new) for kept, new in ((brief.get("_characters") or [], chars), (brief.get("_places") or [], places))]
@@ -468,6 +475,11 @@ def _seen(scenes, chars):
         for c in chars:
             if c["id"] not in s["characters"] and len(s["characters"]) < 3 and re.search(rf"\b{re.escape(c['name'])}\b", s["visual"]):
                 s["characters"] = s["characters"] + [c["id"]]
+        # « The woman steps back » : l'héroïne sans son prénom deviendrait une autre femme.
+        she, he = (re.search(rf"\b(?:the|this) (?:\w+ )?(?:{w})\b", s["visual"], re.I) for w in ("woman|girl|heroine|lady", "man|boy|hero"))
+        same = [c for c in chars if (she and _gender("homme", c.get("look", "")) == "femme") or (he and _gender("femme", c.get("look", "")) == "homme")]
+        if not s["characters"] and len(same) == 1:
+            s["characters"] = [same[0]["id"]]
         if len(chars) == 2 and len(s["characters"]) == 1 and re.search(_KIN, s["visual"], re.I):      # « He looks down at his brother » : l'autre, sans son prénom
             s["characters"] = s["characters"] + [c["id"] for c in chars if c["id"] not in s["characters"]]
 
@@ -480,6 +492,10 @@ HOURS = {"nuit": ("night, dark outside", r"\b(?:sun(?:light|lit|ny|rise|set|beam
 
 def _one_hour(hour, places, scenes):
     """Une histoire qui se passe la nuit y reste : un phare dessiné en plein jour, puis dans la tempête nocturne, casse la continuité."""
+    if hour not in HOURS and len(scenes) <= 12:
+        # Le modèle répond parfois « variable » pour une seule nuit de tempête : si la plupart des lumières le disent, c'est la nuit.
+        dark = [bool(re.search(r"\b(?:night|moonlight|moonlit|midnight)\b", f"{x.get('light', '')} {x.get('visual', '')}", re.I)) for x in [*places, *scenes]]
+        hour = "nuit" if sum(dark) * 2 > len(dark) else hour
     if hour not in HOURS:
         return
     say, wrong = HOURS[hour]

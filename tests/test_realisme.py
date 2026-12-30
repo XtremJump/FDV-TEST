@@ -855,3 +855,21 @@ def test_une_seule_heure_et_epoque_partout():
     p = script.compose_prompt(d, script.new_scene(visual="A man lies on rocks below a lighthouse as waves crash"))
     assert "Period: fin du XIXe siècle" in p and "oak" not in p
     assert [x["what"] for x in script.no_voice([{"what": "soft whispers"}, {"what": "rain on glass"}])] == ["rain on glass"]
+
+
+def test_replique_en_gros_plan_epoque_et_heroine():
+    from fdv.engines import cinema
+    r = [{"who": "a", "text": "Où est-il ?", "emotion": "peur"}]
+    sc = [script.new_scene(shot="plan_large", place="p"), script.new_scene(shot="gros_plan", place="p", narration="La tempête gronde.", visual="An oil lamp flickers", ambience="feu"),
+          script.new_scene(shot="gros_plan", place="p", characters=["a"], dialogue=r)]
+    cinema.direct(sc, [{"id": "p", "look": "stone room", "inside": True}])
+    assert sc[2]["shot"] == "gros_plan" and sc[1]["shot"] == "plan_moyen" and sc[1]["ambience"] == "pluie"
+    look = "Round stone room, oak floor, brass lamp. Period: 1890, only objects, windows and fittings of that time"
+    d = {"brief": {"style": "photorealiste"}, "script": {"characters": [], "places": [{"id": "p", "look": look}], "intent": {"epoque": "1890"}}}
+    for shot in ("gros_plan", "plan_large"):
+        assert script.compose_prompt(d, script.new_scene(visual="x", place="p", shot=shot)).count("Period: 1890") == 1
+    assert script._era("fin du XIXe siècle, pendant une longue nuit de tempête en Bretagne") == "fin du XIXe siècle"
+    c = [{"id": "a", "name": "Huguette", "look": "a woman of fifty"}, {"id": "b", "name": "Malo", "look": "a young man"}]
+    sc = [script.new_scene(visual="The woman steps back"), script.new_scene(visual="A crowd of men")]
+    script._seen(sc, c)
+    assert sc[0]["characters"] == ["a"] and not sc[1]["characters"]
