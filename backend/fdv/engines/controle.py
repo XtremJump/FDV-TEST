@@ -286,6 +286,7 @@ Then "best": the number (1 to {len(files)}) of the one a demanding director woul
     return min(len(files), max(1, r["best"])) - 1
 
 
+_WHO = r"\b(?:m[ae]n|wom[ae]n|child(?:ren)?|boys?|girls?|people|persons?|figures?|silhouettes?|soldiers?|passengers?|sailors?|someone|somebody|human)\b"
 MOVES = {"apparition": "Quelque chose apparaît ou tombe de nulle part", "physique": "Un objet bouge tout seul ou contre la physique", "fusion": "Un corps ou un objet fond, se divise ou se déforme",
          "identite": "Une personne change de visage ou de vêtements", "epoque": "Anachronisme",
          "fige": "Image fixe"}
@@ -299,7 +300,7 @@ Work in this order.
 2. "ordinary": every difference that is ordinary in a real film: the camera moves, turns or gets closer, so everything shifts, grows or leaves the frame; people and animals walk, turn, blink; smoke, fire, water, dust, clouds, hair, cloth and light change shape; motion blur. A slow shot is ordinary too: a computer has measured that these pictures do differ.
 3. "pours": is there a stream of liquid, sand or matter that starts in empty air, or an object that enters without anyone carrying it? Say what and where, or "no".
 4. "defects": only what is impossible in a real film and is NOT in your "ordinary" list. kind: apparition = matter or object coming from nowhere, physique = object that moves, tips or floats by itself, fusion = body or solid object that melts, splits, or gains or loses a limb,
- identite = the same person gets another face or other clothes, epoque = object or clothes from the wrong period, fige = smoke, people or the whole picture seem not to move. severity: 3 = any viewer would notice at once, 2 = on a second look, 1 = minor. "detail" in French, one short phrase. Empty list if nothing is wrong.
+ identite = the same person gets another face or other clothes, epoque = object or clothes from the wrong period, fige = smoke, people or the whole picture seem not to move. severity: 3 = any viewer would notice at once, 2 = on a second look, 1 = minor. "requested": true only if the requested Movement explicitly asks for this very event. "detail" in French, one short phrase. Empty list if nothing is wrong.
 5. "alive": are people or animals visible in the shot?
 6. "newcomer": person, animal, vehicle or solid object (never liquid, smoke or dust) that is absent from the first picture and visible in a later one, even at the edge or far away. Describe its clothes or look, or "no".
 7. "newcomer_fits": could it belong to the requested time and place? Modern shirt, trousers or jeans in an ancient scene = false. True if there is no newcomer."""
@@ -315,25 +316,27 @@ _STILL = r"\bstati(?:c|que)|identi(?:cal|que)|immobile|image fixe|\bfig[ée]|fro
 _FALLS = r"\b(rain\w*|pour\w*|snow\w*|hail|waterfall|fountain|spill\w*|ash(?:es)?|meteor\w*|drip\w*)\b"
 
 
-def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
+def review_clip(src, wanted, *, empty=False, until=None, photo=True, check=None) -> dict:
     """Examine un plan animé, sur la seule partie montée (until, en secondes). Deux lectures à des instants différents, puis chaque défaut grave est revérifié :
-    une prise coûte six minutes, elle n'est jugée ratée que sur un défaut sûr."""
+    une prise coûte six minutes, elle n'est jugée ratée que sur un défaut sûr. empty : le lieu doit rester désert, toute personne qui surgit est refusée."""
     from .render import probe
     from .script import I, S, _arr, _enum, _obj
     tech, dur = measure_clip(src), probe(src)["duration"]
     end = min(dur, until or dur) - .08
-    found, grave, alive, seen = {}, set(), False, ""
+    found, grave, alive, seen, ghost = {}, set(), False, "", None
     words_of = lambda t: {w[:5] for w in re.findall(r"[a-z]{3,}", t.lower())} - {"the", "and", "a", "from", "with", "into", "that", "this", "man", "men", "woman", "wearin", "one", "its", "it", "modern"[:5], "small", "large"}
     planned = words_of(wanted.partition("Movement:")[2])      # « a block of ice falls » demandé n'est ni un intrus ni un objet qui se déforme
     with tempfile.TemporaryDirectory() as t:
         for turn, marks in enumerate(((0, .25, .5, .75, 1), (0, .12, .37, .62, .87))):
             views = [_shot(src, t, f"{turn}{k}", at=end * f, side=768) for k, f in enumerate(marks)]
-            r = llm.ask_json(_SYS, _CLIP.format(n=len(views), wanted=wanted), _obj(seen=S, ordinary=_arr(S, hi=8), pours=S, defects=_arr(_obj(kind=_enum(MOVES), detail=S, severity=I), hi=5), alive={"type": "boolean"}, newcomer=S, newcomer_fits={"type": "boolean"}),
+            r = llm.ask_json(_SYS, _CLIP.format(n=len(views), wanted=wanted), _obj(seen=S, ordinary=_arr(S, hi=8), pours=S, defects=_arr(_obj(kind=_enum(MOVES), detail=S, severity=I, requested={"type": "boolean"}), hi=5), alive={"type": "boolean"}, newcomer=S, newcomer_fits={"type": "boolean"}),
                              temperature=.1, check=check, images=views, limit=2000)
             seen, alive = seen or r["seen"], alive or r["alive"]
             if not _no(r["pours"]) and not any(d["kind"] == "apparition" for d in r["defects"]):
                 r["defects"].append({"kind": "apparition", "detail": r["pours"][:120], "severity": 2})
-            if not _no(r["newcomer"]) and not r["newcomer_fits"] and not any(d["kind"] == "epoque" for d in r["defects"]):
+            if empty and not _no(r["newcomer"]) and re.search(_WHO, r["newcomer"], re.I):
+                ghost = {"kind": "apparition", "detail": f"quelqu'un apparaît dans un lieu vide : {r['newcomer'][:80]}", "severity": 3}
+            elif not _no(r["newcomer"]) and not r["newcomer_fits"] and not any(d["kind"] == "epoque" for d in r["defects"]):
                 r["defects"].append({"kind": "epoque", "detail": r["newcomer"][:120], "severity": 3})
             for d in r["defects"]:
                 if d["kind"] == "fige" or d["kind"] in FATAL and re.search(_STILL, d["detail"], re.I):
@@ -345,7 +348,7 @@ def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
                 found[d["kind"]] = {**(d if not old or d["severity"] > old["severity"] else old), "views": (old or {}).get("views") or views}
         for d in found.values():
             # Un défaut éliminatoire à chaque lecture, même décrit autrement (« ça tombe du ciel », « le bol bascule seul ») : c'est retenu. Interrogé de nouveau, le modèle invente toujours une excuse (« quelqu'un verse, hors champ »).
-            expected = d["kind"] != "identite" and len(planned & words_of(d["detail"])) >= 2
+            expected = d["kind"] != "identite" and (d.get("requested") or len(planned & words_of(d["detail"])) >= 2)
             sure = not expected and d["kind"] == "epoque" or not expected and d["kind"] in FATAL and len(grave) > 1 and not (d["kind"] == "apparition" and re.search(_FALLS, wanted, re.I))
             if d["severity"] >= 2 and not sure and not _confirm(d["views"], f"{MOVES[d['kind']]} : {d['detail']}",
                                                    "The pictures are successive instants of one film shot. A moving camera, walking people, smoke, fire, dust, water, cloth, hair, changing light and motion blur are NORMAL. "
@@ -353,6 +356,8 @@ def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
                                                    + (f"This movement was requested by the director and is NORMAL: {wanted.partition('Movement:')[2].strip()} " if expected else "") +
                                                    "Judge only what the pictures show: someone off camera, a hidden wire or a special effect are NOT acceptable explanations.", check):
                 d["severity"] = 1
+        if ghost:
+            found["apparition"] = ghost
     defects = [{"kind": d["kind"], "where": "", "detail": d["detail"], "severity": d["severity"]} for d in found.values()]
     s = 10 - sum(.4 if d["severity"] == 1 else (6 if d["kind"] in FATAL or d["kind"] == "epoque" and d["severity"] == 3 else 4 if d["severity"] == 3 else 1.5) for d in defects) - 3 * len(tech)
     return {"score": round(max(0, s), 1), "defects": defects, "fix": "", "tech": tech, "seen": seen,

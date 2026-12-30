@@ -828,3 +828,17 @@ def test_intrus_demande_par_le_mouvement(monkeypatch, maison):
     monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: {"evidence": "", "innocent": "", "real": False} if "chief inspector" in a[0] else json.loads(json.dumps(rep)))
     note = lambda m: controle.review_clip(f, "The bow grazes an iceberg\nMovement: " + m)["score"]
     assert note("a block of ice falls on the deck") > controle.PASS > note("the sea moves gently")
+
+
+def test_fantome_dans_un_lieu_vide(monkeypatch, maison):
+    """Cas réel : un passant à moitié transparent dans l'escalier vide, noté 0 puis 9,6."""
+    from fdv.engines import cinema
+    f = maison / "c.mp4"
+    audio.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=16:d=2", f])
+    lus = iter(["no", "a man in a dark suit"] * 2)
+    monkeypatch.setattr(controle.llm, "ask_json", lambda *a, **k: {"evidence": "", "innocent": "", "real": False} if "chief inspector" in a[0] else
+                        {"seen": "", "ordinary": [], "pours": "no", "defects": [], "alive": False, "newcomer": next(lus), "newcomer_fits": True})
+    assert controle.review_clip(f, "An empty staircase\nMovement: light", empty=True)["score"] < 5 < controle.review_clip(f, "A busy staircase\nMovement: light")["score"]
+    s = script.new_scene(visual="Odile looks at the lamp inside the room", ambience="ville")
+    cinema.at_sea(s, {"look": "Round lighthouse lantern room", "inside": True})
+    assert s["ambience"] == "aucune"

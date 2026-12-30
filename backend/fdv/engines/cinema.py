@@ -55,7 +55,10 @@ def zones(s, place, climats) -> list:
 
 
 def at_sea(s, place=None):
-    """Ni grillons ni vagues sur le sable en haute mer."""
+    """Ni grillons ni vagues sur le sable en haute mer, ni rumeur de ville dans un phare."""
+    where = f"{s.get('visual', '')} {(place or {}).get('look', '')} {(place or {}).get('name', '')}"
+    if s.get("ambience") == "ville" and not re.search(r"\b(cit(?:y|ies)|towns?|streets?|traffic|urban|markets?|squares?|avenue|boulevard|downtown|skyline|villes?|rues?|marchés?|places?)\b", where, re.I):
+        s["ambience"] = "aucune" if indoors(s, place) else "vent"
     if s.get("ambience") in ("nuit", "ville", "mer") and zones(s, place, ["terre"]) == ["mer"]:
         s["ambience"] = "sousmarin" if re.search(r"\b(underwater|seabed|sunken)\b", s.get("visual", ""), re.I) else "large"
 

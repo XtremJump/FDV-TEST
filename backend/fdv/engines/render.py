@@ -152,9 +152,10 @@ def _sky(scene, folder) -> bool:
         x = controle._frames(folder / im["file"], 160)[0]
     except Exception:
         return False
-    h = len(x)
+    h, w = x.shape
+    x = x[:, int(w * .14):int(w * .86)]       # la largeur qu'occupe un titre
     busy = lambda z: float(np.abs(np.diff(z, axis=1)).mean() * 4 + max(0, z.mean() - 90) * .6)      # détails, et clarté sous des lettres blanches
-    return busy(x[int(h * .12):int(h * .34)]) < .7 * busy(x[int(h * .38):int(h * .62)])
+    return busy(x[int(h * .12):int(h * .34)]) < .75 * busy(x[int(h * .38):int(h * .62)])
 
 
 def render(doc, folder: Path, out: Path, ctx, *, size, codec="h264", subs=None, draft=False, exact=None):
