@@ -109,9 +109,12 @@ def close(b, scenes):
     end, last = (b.get("derniere_phrase") or "").strip(" «»"), next((s for s in reversed(scenes) if s["narration"].strip()), None)
     if not end or not last or last is not scenes[-1]:
         return
-    have, want = set(_flat(last["narration"]).split()), set(_flat(end).split())
-    if want and len(want & have) / len(want) < .7:
-        last["narration"] = last["narration"].strip() + " " + end
+    from .voice.textfr import sentences
+    key = lambda t: {w[:6] for w in _flat(t).split() if len(w) > 3 or w in ("mer", "mur")}
+    parts, want = sentences(last["narration"]), key(end)
+    while parts and want and len(want & key(parts[-1])) >= .4 * min(len(want), max(1, len(key(parts[-1])))):
+        parts.pop()          # déjà dit autrement : la phrase prévue le remplace, sans le répéter
+    last["narration"] = " ".join(parts + [end])
 
 
 def understood(system, b, scenes, chars, ctx, words=0) -> bool:
@@ -137,40 +140,89 @@ Ce que le spectateur a compris :
         if tour == 2:
             b["flou"] = [ev[k]["evenement"] if k < len(ev) else f"la fin : {b['fin']}" for k in miss][:3]
             return False
-        fix = llm.ask_json(system, f"""Projet de l'histoire :
+        put(scenes, chars, llm.ask_json(system, f"""Projet de l'histoire :
 {text(b)}
 
-Texte actuel, ligne par ligne :
-{chr(10).join(f'{n}. [plan {k + 1}] {who} : {x[key]}' for n, (k, x, key, who) in enumerate(rows))}
+Texte actuel, plan par plan :
+{shots(scenes, chars)}
 
 Un spectateur n'a pas compris : {' ; '.join(ev[k]['evenement'] if k < len(ev) else 'la fin, ' + b['fin'] for k in miss)}
-Réécris les {len(rows)} lignes, dans le même ordre, pour que toute l'histoire soit claire : chaque plan raconte un fait précis, le dernier raconte la fin. Remplace les phrases d'atmosphère par ce qui arrive.
-{f"Narration et dialogues : environ {words} mots en tout, une ou deux phrases par ligne." if words else "Longueur proche de l'actuelle, une ou deux phrases courtes par ligne."} Français pour les paroles, anglais pour IMAGE, sans étiquette. L'image montre l'action racontée.""", _obj(lignes=_arr(S, len(rows), len(rows))), temperature=.5, check=ctx.check)["lignes"]
-        for (k, x, key, who), new in zip(rows, fix):
-            new = bare(new, who)
-            if new.strip():
-                scenes[k]["moved"] = scenes[k].get("moved") or new.strip() != x[key]
-                scenes[k]["sounds_old"] = scenes[k].get("sounds_old") or key == "visual" and new.strip() != x[key]
-                x[key] = new.strip()
+Réécris les {len(scenes)} plans, dans le même ordre, pour que toute l'histoire soit claire : chaque plan raconte un fait précis, le dernier raconte la fin. Remplace les phrases d'atmosphère par ce qui arrive.
+{f"Narration et répliques : environ {words} mots en tout." if words else "Longueur proche de l'actuelle."} {FIELDS}""", _plans(len(scenes)), temperature=.5, check=ctx.check)["plans"])
+
+
+FIELDS = """Pour chaque plan : « narration », en français, une ou deux phrases, ce que dit le narrateur (vide si le plan est dialogué) ; « repliques », en français, ce que dit le personnage à l'image, sans guillemets, autant de répliques qu'avant ; « image », en anglais, ce que l'on voit pendant CES paroles-là, et rien d'un autre plan ; « mouvement », en anglais, un seul mouvement simple visible dans cette image."""
+
+
+def _plans(n):
+    from .script import S, _arr, _obj
+    return _obj(plans=_arr(_obj(narration=S, repliques=_arr(S, hi=4), image=S, mouvement=S), n, n))
+
+
+def shots(scenes, chars) -> str:
+    """Chaque plan d'un bloc, paroles et image ensemble : séparées, elles se décalent."""
+    names = {c["id"]: c["name"] for c in chars}
+    return "\n".join(f"Plan {k + 1}. narration : {s['narration'] or '(vide)'} | repliques : {' / '.join(names.get(l['who'], '?') + ' dit « ' + l['text'] + ' »' for l in s['dialogue']) or '(aucune)'} | image : {s['visual']}" for k, s in enumerate(scenes))
+
+
+def put(scenes, chars, plans, images=True):
+    names = [c["name"] for c in chars]
+    for s, p in zip(scenes, plans):
+        told, said = bare(p["narration"], *names).strip("() "), [bare(t, *names).strip(" «»") for t in p["repliques"]]
+        told = "" if told.lower() in ("vide", "aucune") else told
+        said = [t for t in said if t]
+        if s["dialogue"]:
+            for l, t in zip(s["dialogue"], said):
+                l["text"] = t
+            if s["narration"] and told:
+                s["narration"] = told
+        elif told:
+            s["narration"] = told
+        if images and len(p["image"].strip()) > 20:
+            s["sounds_old"] = s.get("sounds_old") or p["image"].strip() != s["visual"]
+            s["visual"] = bare(p["image"], *names)
+            s["motion_prompt"] = p["mouvement"].strip() or s["motion_prompt"]
+
+
+SPEECH = re.compile(r"\b(?:question\w*|repon\w+|demand\w+|parl\w+|di(?:t|sent|re)|dialog\w*|murmur\w*|appel\w*|crie\w*|voix|conversation|discut\w*|avou\w*|racont\w*)\b")
+
+
+def speak(system, brief, b, scenes, chars, ctx):
+    """La demande parle de questions ou de paroles : au moins une est dite à l'image, par le personnage, avec sa voix."""
+    from .script import I, S, _enum, _obj
+    if not chars or len(scenes) < 3 or not SPEECH.search(plain(brief["prompt"])) or any(s["dialogue"] or re.search(r":\s*«[^»]+»\s*$", s["narration"]) for s in scenes):
+        return
+    names = {c["name"]: c["id"] for c in chars}
+    r = llm.ask_json(system, f"""Demande : « {brief['prompt']} »
+Projet de l'histoire :
+{text(b)}
+
+Plans :
+{shots(scenes, chars)}
+
+Personne ne parle à l'image, alors que la demande parle de paroles. Choisis le plan où un personnage visible dit la question ou la phrase la plus importante. Elle remplace la narration de ce plan : l'histoire doit rester claire. Jamais le dernier plan.
+« plan » : son numéro. « qui » : le personnage. « replique » : ses mots exacts, 3 à 12 mots, naturels, sans guillemets. « image » : en anglais, ce personnage visible de face ou de trois quarts, dans le décor du plan.""",
+                     _obj(plan=I, qui=_enum(list(names)), replique=S, image=S), temperature=.4, check=ctx.check)
+    k, line = r["plan"] - 1, r["replique"].strip(" «»")
+    if 0 <= k < len(scenes) - 1 and line and r["qui"] in names:
+        s = scenes[k]
+        s.update(dialogue=[{"who": names[r["qui"]], "text": line, "emotion": s["emotion"]}], narration="", characters=[names[r["qui"]]])
+        if len(r["image"].strip()) > 20:
+            s.update(visual=r["image"].strip(), motion_prompt="the person speaks quietly, small head movement", sounds_old=True)
 
 
 def condense(system, b, scenes, chars, words, ctx):
     """Trop de mots pour la durée : le texte est resserré, sinon chaque plan serait coupé en deux et l'histoire hachée."""
-    from .script import S, _arr, _obj
-    rows = [r for r in _rows(scenes, chars) if r[2] != "visual" and r[1][r[2]].strip()]
-    size = sum(len(x[key].split()) for _, x, key, _ in rows)
-    if not words or not rows or size <= words * 1.15:
+    size = sum(len(s["narration"].split()) + sum(len(l["text"].split()) for l in s["dialogue"]) for s in scenes)
+    if not words or size <= words * 1.15:
         return
-    r = llm.ask_json(system, f"""Paroles d'une histoire, ligne par ligne ({size} mots) :
-{chr(10).join(f'{n}. {who} : {x[key]}' for n, (k, x, key, who) in enumerate(rows))}
+    r = llm.ask_json(system, f"""Histoire, plan par plan ({size} mots de paroles) :
+{shots(scenes, chars)}
 
-Resserre l'ensemble à {words} mots, soit {max(5, words // len(rows))} mots par ligne environ. Garde chaque événement et ce qui le cause, les prénoms et la fin. Retire les adjectifs, les répétitions et les phrases d'atmosphère. Une seule phrase par ligne, {len(rows)} lignes, dans le même ordre, sans étiquette.""",
-                     _obj(lignes=_arr(S, len(rows), len(rows))), temperature=.3, check=ctx.check)["lignes"]
-    new = [bare(t, who) for t, (_, _, _, who) in zip(r, rows)]
-    if all(new) and sum(len(t.split()) for t in new) < size:
-        for t, (k, x, key, _) in zip(new, rows):
-            scenes[k]["moved"] = scenes[k].get("moved") or t != x[key]
-            x[key] = t
+Resserre les paroles à {words} mots en tout, soit {max(5, words // len(scenes))} mots par plan environ. Garde chaque événement et ce qui le cause, les prénoms, les paroles citées et la fin. Retire les adjectifs, les répétitions et les phrases d'atmosphère. Les {len(scenes)} plans restent dans le même ordre, et chaque narration reste avec SON image.
+{FIELDS}""", _plans(len(scenes)), temperature=.3, check=ctx.check)["plans"]
+    if sum(len(p["narration"].split()) + sum(len(t.split()) for t in p["repliques"]) for p in r) < size:
+        put(scenes, chars, r)
 
 
 def bare(text, *names) -> str:
