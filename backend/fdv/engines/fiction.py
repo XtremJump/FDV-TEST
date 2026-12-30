@@ -151,7 +151,7 @@ Réécris les {len(scenes)} plans, dans le même ordre, pour que toute l'histoir
 {f"Narration et répliques : environ {words} mots en tout." if words else "Longueur proche de l'actuelle."} {FIELDS}""", _plans(len(scenes)), temperature=.5, check=ctx.check)["plans"])
 
 
-FIELDS = """Pour chaque plan : « narration », en français, une ou deux phrases, ce que dit le narrateur (vide si le plan est dialogué) ; « repliques », en français, ce que dit le personnage à l'image, sans guillemets, autant de répliques qu'avant ; « image », en anglais, ce que l'on voit pendant CES paroles-là, et rien d'un autre plan ; « mouvement », en anglais, un seul mouvement simple visible dans cette image."""
+FIELDS = """Pour chaque plan : « narration », en français, une ou deux phrases, ce que dit le narrateur (vide si le plan est dialogué) ; « repliques », en français, ce que dit le personnage à l'image, sans guillemets, autant de répliques qu'avant ; s'il appelle un absent par son nom, il lui dit « tu » ; « image », en anglais, ce que l'on voit pendant CES paroles-là, et rien d'un autre plan ; « mouvement », en anglais, un seul mouvement simple visible dans cette image."""
 
 
 def _plans(n):
@@ -201,7 +201,7 @@ Plans :
 {shots(scenes, chars)}
 
 Personne ne parle à l'image, alors que la demande parle de paroles. Choisis le plan où un personnage visible dit la question ou la phrase la plus importante. Elle remplace la narration de ce plan : l'histoire doit rester claire. Jamais le dernier plan.
-« plan » : son numéro. « qui » : le personnage. « replique » : ses mots exacts, 3 à 12 mots, naturels, sans guillemets. « image » : en anglais, ce personnage visible de face ou de trois quarts, dans le décor du plan.""",
+« plan » : son numéro. « qui » : le personnage. « replique » : ses mots exacts, 3 à 12 mots, naturels, sans guillemets. À une personne absente, il parle directement (« Malo, où es-tu ? »), jamais à la troisième personne avec son nom (« Où est-il, Malo ? »). « image » : en anglais, ce personnage visible de face ou de trois quarts, dans le décor du plan.""",
                      _obj(plan=I, qui=_enum(list(names)), replique=S, image=S), temperature=.4, check=ctx.check)
     k, line = r["plan"] - 1, r["replique"].strip(" «»")
     if 0 <= k < len(scenes) - 1 and line and r["qui"] in names:

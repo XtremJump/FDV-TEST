@@ -213,6 +213,7 @@ def write(brief, sources, ctx) -> tuple[dict, list]:
         src = verite.sheet(found, sources)
         if brief.get("_scene"):
             sheet += "\n\n" + verite.SCENE
+            src = ""             # le modèle récite les faits tant qu'il les a sous les yeux
         sheet += "\n\nDéroulé du récit, à suivre :\n" + verite.beats(acts)
     ctx.progress(.12, "Construction du plan")
     n_ch = max(1, min(12, round(total / 45)))
@@ -309,7 +310,9 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
                                transition=s["transition"], characters=[names[c.lower()] for c in s["characters"] if c.lower() in names],
                                nature={"fait": "source" if srcs else "a_verifier", "reconstitution": "reconstitution", "fiction": "a_verifier" if factual else "fiction"}[s["nature"]],
                                seed=len(scenes) + 1)
-                if mine:
+                if mine and mine[n].get("phrase"):
+                    sc["narration"] = mine[n]["phrase"]          # reconstitution : le geste décidé dans le déroulé, pas un cours
+                elif mine:
                     sc["planned"] = [f["text"] for f in mine[n]["faits"]]      # secours si la phrase du scénariste ne tient pas
                 scenes.append(sc)
                 told += " " + sc["narration"]
@@ -328,7 +331,9 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         _review(system, brief, scenes, src, ctx)
         for sc in scenes:
             sc["checks"] = unsupported_numbers(sc["narration"], sources) + verite.period_errors(sc["narration"])
-        _review_sets(system, brief, chars, places, src, ctx)
+        _review_sets(system, brief, chars, places, verite.sheet(found, sources) if acts else src, ctx)
+    if acts:
+        src = verite.sheet(found, sources)
     if true:
         _cover(system, intent, scenes, ctx)
         scenes, notes = verite.finish(system, script, scenes, sources, found, brief, ctx)
@@ -363,6 +368,8 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     if not factual:
         _title(system, script, scenes, ctx)
     scenes = _short(_one_speaker(scenes, chars))
+    if true:
+        verite.sky(found, sources, [(sc, ("visual", "light", "motion_prompt")) for sc in scenes] + [(p, ("look", "light")) for p in places] + [(script, ("look",))])
     for sc in scenes:
         for x, k in [(sc, "narration")] + [(l, "text") for l in sc["dialogue"]]:      # sans point, la voix enchaîne sur la phrase suivante
             if re.search(r"\w$", x[k].strip()):
@@ -705,7 +712,7 @@ def _review_sets(system, brief, chars, places, src, ctx):
 Descriptions en anglais, recopiées dans chaque image de la vidéo :
 {chr(10).join(f"{k}. {x['name']} : {x['look']}" + (f" Lumière : {x['light']}" if x.get('light') else '') for k, x in enumerate(rows))}
 
-Cherche les vraies erreurs : mot français mal traduit (« cratère », le vase grec, n'est pas un trou), objet, vêtement, plante ou bâtiment d'une autre époque ou d'un autre lieu, chose impossible, météo, lune, lumière ou matière que les sources démentent. Si deux sources se contredisent, suis celle qui raconte l'événement lui-même, et ne mets ni brouillard ni lune en cas de doute.
+Cherche les vraies erreurs : âge d'une personne réelle qui n'est pas celui qu'elle avait au moment des faits, mot français mal traduit (« cratère », le vase grec, n'est pas un trou), objet, vêtement, plante ou bâtiment d'une autre époque ou d'un autre lieu, chose impossible, météo, lune, lumière ou matière que les sources démentent. Si deux sources se contredisent, suis celle qui raconte l'événement lui-même, et ne mets ni brouillard ni lune en cas de doute.
 Pour chacune : le numéro et la description entière corrigée, en anglais, et « light », la lumière et la météo corrigées pour un décor (vide pour un personnage). Liste vide si tout est juste.""",
                      _obj(errors=_arr(_obj(index=I, look=S, light=S), hi=len(rows))), temperature=.2, check=ctx.check)
     for e in r["errors"]:
