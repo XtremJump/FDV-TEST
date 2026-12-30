@@ -387,6 +387,14 @@ def _hush(scenes):
             s["narration"] = ""
 
 
+def _alone(visual, who, others) -> str:
+    """Retire de l'image les phrases qui parlent d'un autre personnage ou du groupe : répétées à côté d'un nouveau cadrage, elles font dessiner chacun deux fois."""
+    group = r"\b(?:two|both|each other|one another|together|brothers|sisters|couple|pair|they|their)\b"
+    names = "|".join(re.escape(n) for n in others if n)
+    keep = [t for t in re.split(r"(?<=[.!?])\s+", visual.strip()) if t and not re.search(group, t, re.I) and not (names and re.search(rf"\b(?:{names})\b", t))]
+    return " ".join(keep) or f"{who} speaks, face clearly visible, looking at someone out of frame"
+
+
 def _one_speaker(scenes, chars=()):
     """Champ, contrechamp : un plan par personnage qui parle. Les lèvres se synchronisent alors sans confusion, et le montage est celui d'un vrai dialogue."""
     out, name = [], {c["id"]: c["name"] for c in chars}
@@ -403,14 +411,17 @@ def _one_speaker(scenes, chars=()):
                 who = runs[0][0]["who"]
                 other = next(c for c in s["characters"] if c != who)
                 s["shot"] = "epaule"
-                s["visual"] = f"{name.get(who, 'The speaker')} faces the camera and speaks. {name.get(other, 'The listener')} listens, seen only from behind, out of focus in the foreground. {s['visual']}"
+                s["visual"] = f"{name.get(who, 'The speaker')} faces the camera and speaks. {name.get(other, 'The listener')} listens, seen only from behind, out of focus in the foreground. Exactly two people. " + _alone(s["visual"], name.get(who, "The speaker"), [name.get(other)])
+            elif runs and s["characters"] == [runs[0][0]["who"]]:
+                who = runs[0][0]["who"]
+                s["visual"] = _alone(s["visual"], name.get(who, "The speaker"), [n for c, n in name.items() if c != who])
             out.append(s)
             continue
         for k, run in enumerate(runs):
             who = run[0]["who"]
             out.append({**s, "id": new_id(), "assets": {}, "narration": s["narration"] if not k else "", "dialogue": run, "characters": [who], "shot": "gros_plan" if k % 2 else "plan_moyen", "camera": "fixe",
                         "sounds": s["sounds"] if not k else [], "transition": s["transition"] if k == len(runs) - 1 else "coupe",
-                        "motion_prompt": "the person speaks naturally", "visual": s["visual"] if not k else f"{name.get(who, 'One single person')} speaks, alone in the frame, face clearly visible, looking just past the camera at someone unseen, in the same room at the same moment"})
+                        "motion_prompt": "the person speaks naturally", "visual": _alone(s["visual"], name.get(who, "The speaker"), [n for c, n in name.items() if c != who]) if not k else f"{name.get(who, 'One single person')} speaks, alone in the frame, face clearly visible, looking just past the camera at someone unseen, in the same room at the same moment"})
     for k, s in enumerate(out):
         s["seed"] = k + 1
     return out

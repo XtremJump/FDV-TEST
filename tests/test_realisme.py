@@ -651,3 +651,13 @@ def test_silences_de_jeu_quand_les_voix_sont_courtes():
     d = doc(.3)
     pipeline.breathe(d)
     assert [s["tail"] for s in d["scenes"]] == [.3, 0, 0, 0, 0]                 # réglé à la main : rien n'est touché
+
+
+def test_personne_n_est_dessine_deux_fois():
+    """Cas réel : « Two brothers face each other » gardé à côté du contrechamp donnait 3 à 4 personnes au lieu de 2."""
+    chars, d = [{"id": "a", "name": "Thomas"}, {"id": "b", "name": "Gabriel"}], [{"who": "b", "text": "Non.", "emotion": "colere"}]
+    v = "Two brothers, Thomas and Gabriel, face each other across a table. An oil lamp burns."
+    r = script._one_speaker([script.new_scene(visual=v, characters=["a", "b"], dialogue=d)], chars)[0]["visual"]
+    assert "Two brothers" not in r and r.count("Thomas") == 1 and "Exactly two people" in r and "oil lamp" in r
+    r = script._one_speaker([script.new_scene(visual="Gabriel leans in, his face inches from Thomas's.", characters=["b"], dialogue=d)], chars)[0]["visual"]
+    assert r.startswith("Gabriel speaks") and "Thomas" not in r
