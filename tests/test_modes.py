@@ -568,3 +568,14 @@ def test_images_identiques_refaites(monkeypatch):
     monkeypatch.setattr(llm, "ask_json", lambda *a, **k: n.append(1) or {"plans": [{"image": "A tall iceberg in calm dark water", "mouvement": "slow drift"}]})
     verite.match_images("s", s, Ctx)
     assert s[2]["visual"].startswith("A tall iceberg") and len(n) == 1
+
+
+def test_phrase_raccourcie_a_la_coupe_reste_verifiee():
+    long = "Une femme remue un chaudron en métal, tandis que la fumée monte vers le toit."
+    s = {"narration": "Une femme remue un chaudron en métal.", "proofs": [], "cleared": [long], "checks": []}
+    assert verite.pending(s) == []
+    s["narration"] = "Le navire se brise en deux."
+    s["cleared"] = ["Le navire se brise en deux, selon plusieurs témoins."]
+    assert verite.pending(s) == ["Le navire se brise en deux."]          # la réserve a disparu
+    s["cleared"] = ["Le navire se brise en trois."]
+    assert verite.pending(s)
