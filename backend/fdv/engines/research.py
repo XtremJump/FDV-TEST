@@ -43,7 +43,7 @@ def _call(c, lang, check=None, **p):
     return _PAGES[key]
 
 
-_WORK = r"bande dessinee|bd |films?\b|romans? (?:de|d'|du|ecrit|publie|par|graphique|policier|historique|fantastique|epistolaire|autobiographique|feuilleton|francais|britannique|americain|anglais|allemand|russe)\b|jeu video|serie televisee|serie d'animation|dessin anime|album|manga|comics?|personnages? (?:de fiction|fictifs?|imaginaires?|principa)|novel|video game|television series|comic|fictional|fictif|fictive|imaginaires?\b|imaginary|parc (?:a theme|d'attractions)|theme park"
+_WORK = r"emission (?:de|d'|televisee)|tele-?realite|reality (?:show|television|tv)|bande dessinee|bd |films?\b|romans? (?:de|d'|du|ecrit|publie|par|graphique|policier|historique|fantastique|epistolaire|autobiographique|feuilleton|francais|britannique|americain|anglais|allemand|russe)\b|jeu video|serie televisee|serie d'animation|dessin anime|album|manga|comics?|personnages? (?:de fiction|fictifs?|imaginaires?|principa)|novel|video game|television series|comic|fictional|fictif|fictive|imaginaires?\b|imaginary|parc (?:a theme|d'attractions)|theme park"
 
 
 def is_fiction(text, asked="", title="") -> bool:

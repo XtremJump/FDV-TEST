@@ -233,7 +233,7 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
 « music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
 « characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, origine, teint, forme du visage, yeux, couleur et coupe des cheveux, barbe, carrure, tenue). Rien n'est laissé au hasard : le générateur choisirait autre chose à chaque plan. Les membres d'une même famille partagent l'origine, le teint, les yeux et la couleur des cheveux, et se distinguent par l'âge, la coupe, la barbe et la tenue. Liste vide sinon.
 « places » : les décors qui reviennent dans plusieurs plans, avec une description fixe en anglais. Commence par la région réelle et son climat, avec ses plantes et son sol (« temperate oak forest of northern Gaul, damp green meadows »), puis : relief, végétation ou architecture, matières, couleurs, objets repères ; « light » : heure et météo ; « inside » : vrai pour un intérieur. Un décor est un seul endroit : l'intérieur d'une hutte et le village autour sont deux décors.
-{'Météo, lune, lumière, mer, matières et objets des décors : ce que disent les sources, jamais le contraire. Ce qu’elles ne disent pas reste simple et neutre.' + chr(10) if true else ''}« hour » : le moment de la journée commun à toute la vidéo ; « variable » seulement si le récit traverse plusieurs moments ou plusieurs jours. « facts » : les faits essentiels, chacun avec l'identifiant de sa source (vide si aucune).""",
+{'Météo, lune, lumière, mer, matières et objets des décors : ce que disent les sources, jamais le contraire. Ce qu’elles ne disent pas reste simple et neutre : pas de forme de maison, par exemple, si aucune source ne la donne.' + chr(10) if true else ''}« hour » : le moment de la journée commun à toute la vidéo ; « variable » seulement si le récit traverse plusieurs moments ou plusieurs jours. « facts » : les faits essentiels, chacun avec l'identifiant de sa source (vide si aucune).""",
                         _obj(title=S, synopsis=S, look=S, music=S, hour=_enum([*HOURS, "variable"]), characters=_arr(_obj(name=S, look=S, voice=_enum(["homme", "femme", "homme âgé", "femme âgée", "jeune homme", "jeune femme"])), hi=5),
                              places=_arr(_obj(name=S, look=S, light=S, inside={"type": "boolean"}), hi=6),
                              chapters=_arr(_obj(title=S, summary=S, seconds=I), n_ch, n_ch), facts=_arr(_obj(text=S, source=S), hi=14)), check=ctx.check)
@@ -311,6 +311,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
                                nature={"fait": "source" if srcs else "a_verifier", "reconstitution": "reconstitution", "fiction": "a_verifier" if factual else "fiction"}[s["nature"]],
                                seed=len(scenes) + 1)
                 if mine and mine[n].get("phrase"):
+                    sc["details"] = [{k: f[k] for k in ("text", "quote", "source")} for f in mine[n]["faits"]]
                     sc["narration"] = mine[n]["phrase"]          # reconstitution : le geste décidé dans le déroulé, pas un cours
                 elif mine:
                     sc["planned"] = [f["text"] for f in mine[n]["faits"]]      # secours si la phrase du scénariste ne tient pas
@@ -347,7 +348,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     if story or true:
         for sc in scenes:
             sc["moved"] = True          # chaque image est relue avec SA phrase
-    verite.match_images(system, scenes, ctx, src if true else "\n".join(story["regles"] + story["lieux"]) if story else "")
+    verite.match_images(system, scenes, ctx, "\n".join(x for x in [src if true else "\n".join(story["regles"] + story["lieux"]) if story else ""] + [f"Fiche de {c['name']} : {c['look']}" for c in chars] if x))
     for sc in scenes:
         _framing(sc)
     called = {c["id"]: c["name"] for c in chars}
@@ -371,10 +372,11 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     if true:
         verite.sky(found, sources, [(sc, ("visual", "light", "motion_prompt")) for sc in scenes] + [(p, ("look", "light")) for p in places] + [(script, ("look",))])
     for sc in scenes:
+        verite.dot([sc])
         for x, k in [(sc, "narration")] + [(l, "text") for l in sc["dialogue"]]:      # sans point, la voix enchaîne sur la phrase suivante
             if re.search(r"\w$", x[k].strip()):
                 x[k] = x[k].strip() + "."
-        for k in ("moved", "twin", "planned", "must"):
+        for k in ("moved", "twin", "planned", "must", "details"):
             sc.pop(k, None)
     cinema.direct(scenes, places)
     script["notes"] = notes
