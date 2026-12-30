@@ -851,6 +851,19 @@ Pour chacun des {len(part)} plans, dans l'ordre :
                     s["motion_prompt"] = v["mouvement"].strip()
 
 
+def shortened(t, known) -> str:
+    """La phrase déjà vérifiée dont celle-ci est le début, coupé à une virgule. Une réserve retirée (« selon… », « peut-être ») change le sens : la phrase est alors à revoir."""
+    a = _flat(t)
+    for k in known:
+        cut = _flat(k)
+        rest = k[len(t.rstrip(" .!?…,;:")):]
+        if a == cut:
+            return k
+        if len(a.split()) >= 4 and k.startswith(t.rstrip(" .!?…,;:")) and re.match(r"\s*[,;:]", rest) and not _CAREFUL.search(rest) and not conditional(rest) and not re.search(r"\b(?:mais|sauf|sans|ne|pas|si|moins|plus)\b", rest, re.I):
+            return k
+    return ""
+
+
 def split(scenes):
     """Deux phrases dans un plan long deviennent deux plans, chacun avec sa propre image et ses propres preuves."""
     from .script import _short
@@ -859,8 +872,9 @@ def split(scenes):
         s.pop("planned", None)
         if before.get(s["id"]) != s["narration"]:
             mine = sentences(s["narration"])
-            s["proofs"] = [p for p in s["proofs"] if p["text"] in mine]
-            s["cleared"], s["sources"] = [t for t in s["cleared"] if t in mine], list(dict.fromkeys(p["source"] for p in s["proofs"]))
+            old = {t: shortened(t, s["cleared"]) for t in mine}
+            s["proofs"] = [{**p, "text": t} for t in mine for p in s["proofs"] if p["text"] in (t, old[t])]
+            s["cleared"], s["sources"] = [t for t in mine if old[t]], list(dict.fromkeys(p["source"] for p in s["proofs"]))
     return out
 
 
@@ -964,4 +978,4 @@ def pending(scene) -> list[str]:
     """Phrases changées depuis la dernière vérification."""
     known = {p["text"] for p in scene.get("proofs", [])} | set(scene.get("cleared", []))
     noted, bare = " ".join(scene.get("checks", [])), {t.rstrip(" .!?…") for t in known}
-    return [t for t in sentences(scene["narration"]) if t.rstrip(" .!?…") not in bare and t not in noted]
+    return [t for t in sentences(scene["narration"]) if t.rstrip(" .!?…") not in bare and t not in noted and not shortened(t, known)]
