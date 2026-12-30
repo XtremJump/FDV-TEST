@@ -46,13 +46,32 @@ def plan(brief, ctx) -> dict:
 « en » : 1 ou 2 recherches en anglais de 2 à 4 mots.
 « mots » : 3 à 8 mots isolés qui figurent forcément dans un article sur ce sujet.
 « domaine » : « science » si le sujet relève des sciences ou de la médecine, sinon « histoire », « actualite » ou « autre ».
-« recent » : vrai seulement si le sujet s'est passé ces trois derniers mois, ou si la demande veut les dernières nouvelles.""",
-                     _obj(fr=_arr(S, 1, 4), en=_arr(S, 1, 2), mots=_arr(S, 1, 8), domaine=_enum(["science", "histoire", "actualite", "autre"]), recent={"type": "boolean"}), temperature=.2, check=ctx.check)
+« recent » : vrai seulement si le sujet s'est passé ces trois derniers mois, ou si la demande veut les dernières nouvelles.
+« ouvert » : vrai si la demande veut une actualité sans dire laquelle (« une actu du jour », « une découverte récente »), faux si elle nomme un événement, une personne, un lieu ou un objet précis.""",
+                     _obj(fr=_arr(S, 1, 4), en=_arr(S, 1, 2), mots=_arr(S, 1, 8), domaine=_enum(["science", "histoire", "actualite", "autre"]), recent={"type": "boolean"}, ouvert={"type": "boolean"}), temperature=.2, check=ctx.check)
     r = {**r, **{k: [x.strip() for x in r[k] if x.strip()] for k in ("fr", "en", "mots")}}
     r["recent"] = r["recent"] or r["domaine"] == "actualite" or brief["type"] == "actualite"
     if brief["type"] == "documentaire-science":
         r["domaine"] = "science"
     return r
+
+
+def pick(brief, science, ctx) -> dict | None:
+    """« Une actualité », sans dire laquelle : le modèle ne connaît pas les nouvelles, il choisit parmi les vrais titres du moment."""
+    from .script import I, S, _obj
+    heads = enquete.headlines(science, ctx.check)
+    if not heads:
+        return None
+    r = llm.ask_json(f"Tu es rédacteur en chef. Nous sommes le {today()}.", f"""Demande : « {brief['prompt']} »
+
+Titres publiés ces derniers jours :
+{chr(10).join(f"{k}. {x['title']} ({x['site']}, {x['date']}{', repris par ' + str(x['sites']) + ' rédactions' if x['sites'] > 1 else ''}) : {x['text'][:140]}" for k, x in enumerate(heads))}
+
+Choisis le titre qui répond le mieux à la demande : un événement ou une découverte précis, marquant pour le grand public, qui se raconte en images, de préférence repris par plusieurs rédactions. Écarte les conseils pratiques, les opinions, les publicités, les tests de produits et les listes.
+« numero » : son numéro. « sujet » : ce qui s'est passé, en une phrase, d'après ce titre seulement.""", _obj(numero=I, sujet=S), temperature=.2, check=ctx.check)
+    if not 0 <= r["numero"] < len(heads):
+        return None
+    return {**heads[r["numero"]], "subject": r["sujet"].strip() or heads[r["numero"]]["title"]}
 
 
 def links(brief) -> list[str]:
@@ -62,7 +81,13 @@ def links(brief) -> list[str]:
 def investigate(brief, ctx) -> tuple[list[dict], list[str]]:
     """Sources retenues, numérotées. Refuse d'écrire si rien de fiable n'a été trouvé."""
     ctx.progress(.02, "Recherche : quoi chercher et où")
-    p = plan(brief, ctx)
+    p, chosen = plan(brief, ctx), None
+    if p["recent"] and p.get("ouvert") and not links(brief):
+        ctx.progress(.03, "Recherche : choix du sujet parmi les titres du moment")
+        chosen = pick(brief, p["domaine"] == "science", ctx)
+        if chosen:
+            brief["prompt"] += f"\nSujet retenu : {chosen['subject']} (« {chosen['title']} »)"
+            p = {**plan(brief, ctx), "recent": True, "domaine": p["domaine"], "lead": chosen}
     ctx.progress(.04, "Recherche : lecture des sources")
     got, notes = enquete.collect(p, links(brief), ctx.check)
     if not got:

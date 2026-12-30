@@ -296,3 +296,20 @@ def test_plan_long_separe_avec_ses_preuves():
     s.update(proofs=[{"text": un, "source": "S1", "quote": "q"}, {"text": deux, "source": "S2", "quote": "r"}], cleared=[un, deux], planned=[])
     a, b = verite.split([s])
     assert [p["text"] for p in a["proofs"]] == [un] and b["sources"] == ["S2"] and a["moved"] and b["moved"] and "planned" not in b
+
+
+def test_actualite_sans_sujet_part_des_vrais_titres(monkeypatch):
+    head = {"title": "Des forêts sous la glace", "text": "Antarctique", "url": "https://x.fr/1", "date": "2026-12-18", "site": "x.fr", "sites": 1}
+    asked, seen = [], {}
+
+    def ask(system, user, schema, **_):
+        asked.append(user)
+        if "numero" in schema["properties"]:
+            return {"numero": 0, "sujet": "Des fossiles de forêts sont trouvés sous la glace."}
+        return {"fr": ["Antarctique"], "en": ["antarctic forest"], "mots": ["glace"], "domaine": "science", "recent": len(asked) == 1, "ouvert": len(asked) == 1}
+    monkeypatch.setattr(llm, "ask_json", ask)
+    monkeypatch.setattr(enquete, "headlines", lambda science, check: [head])
+    monkeypatch.setattr(enquete, "collect", lambda p, l, c: (seen.update(p) or [{**SRC[0], "text": "t"}], []))
+    b = {"prompt": "Une actu science", "type": "actualite"}
+    verite.investigate(b, Ctx)
+    assert seen["lead"]["url"] == head["url"] and seen["recent"] and "Des fossiles de forêts" in b["prompt"]
