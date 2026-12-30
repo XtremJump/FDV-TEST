@@ -28,7 +28,7 @@ Durée : {brief['duration']} secondes.
 Invente l'histoire AVANT de l'écrire, à la taille de cette durée : un seul fil principal, peu de personnages, une fin qui répond au début.
 « promesse » : la vraie question, avec un point d'interrogation, que se pose le spectateur dès les premières secondes.
 « regles » : ce qui est possible et impossible dans ce monde (époque, techniques, magie, distances). Tout le récit s'y tient.
-« personnages » : nom, rôle, ce qu'il veut, ce qu'il cache ou ignore (vide si rien).
+« personnages » : toute personne qui compte, même absente ou morte (un frère disparu), avec un prénom ; rôle, ce qu'il veut, ce qu'il cache ou ignore (vide si rien).
 « chronologie » : {max(3, min(12, shots))} événements au plus, dans l'ordre où ils arrivent, chacun causé par un précédent. Aucun hasard ne sauve un personnage.
 « indices » : ce qui est posé tôt et sa résolution plus tard.
 « fin » : un seul fait précis, sous les yeux du spectateur, en une phrase simple. Il répond à la question du début et découle du dernier événement. Pas de morale, pas de « prouvant que », pas de deuxième révélation. Ce qui était inconnu (une ombre, une voix, un objet) est identifié : on sait qui c'est, ou ce que c'est.
@@ -59,12 +59,12 @@ def last_words(system, b, ctx) -> str:
 Question du début : « {b['promesse']} »
 Personnages : {' ; '.join(p['nom'] + ', ' + p['role'] for p in b['personnages'])}
 
-Écris 4 façons différentes de dire cette fin, pour la voix du narrateur, 8 à 18 mots chacune. Chaque phrase raconte un fait à quelqu'un qui n'a rien lu : QUI (un prénom ou un lien : « son frère »), CE QUI LUI EST ARRIVÉ, avec un détail précis (un lieu, un objet, une durée). Verbe d'action, mots de tous les jours.
-Bon : « Son frère était là depuis dix ans, enfermé derrière le mur de la lanterne. » Mauvais : « Le phare ne guide pas les vivants, il garde les morts. »""", _obj(phrases=_arr(S, 4, 4)), temperature=.7, check=ctx.check)["phrases"]
+Écris 4 façons différentes de dire cette fin, pour la voix du narrateur, 8 à 18 mots chacune. Chaque phrase raconte un fait à quelqu'un qui n'a rien lu : QUI (son prénom, avec le lien si besoin : « son frère Yann »), CE QUI LUI EST ARRIVÉ, avec un détail précis (un lieu, un objet, une durée). Verbe d'action, mots de tous les jours.
+Bon : « Son frère Yann était là depuis dix ans, enfermé derrière le mur de la lanterne. » Mauvais : « Le phare ne guide pas les vivants, il garde les morts. »""", _obj(phrases=_arr(S, 4, 4)), temperature=.7, check=ctx.check)["phrases"]
 
     def worth(t):
         w = set(_flat(t).split())
-        return len(w & end) + 2 * bool(w & names) + 2 * bool(re.search(r"\b(?:son|sa|ses) \w+", t, re.I)) - 4 * len(_FORMULA.findall(t)) - 3 * (not 6 <= len(t.split()) <= 22)
+        return len(w & end) + 3 * bool(w & names) + 2 * bool(re.search(r"\b(?:son|sa|ses) \w+", t, re.I)) - 4 * len(_FORMULA.findall(t)) - 3 * (not 6 <= len(t.split()) <= 22)
     return max((t.strip(" «»\"") for t in got if t.strip()), key=worth, default="")
 
 
@@ -152,6 +152,25 @@ Réécris les {len(rows)} lignes, dans le même ordre, pour que toute l'histoire
                 scenes[k]["moved"] = scenes[k].get("moved") or new.strip() != x[key]
                 scenes[k]["sounds_old"] = scenes[k].get("sounds_old") or key == "visual" and new.strip() != x[key]
                 x[key] = new.strip()
+
+
+def condense(system, b, scenes, chars, words, ctx):
+    """Trop de mots pour la durée : le texte est resserré, sinon chaque plan serait coupé en deux et l'histoire hachée."""
+    from .script import S, _arr, _obj
+    rows = [r for r in _rows(scenes, chars) if r[2] != "visual" and r[1][r[2]].strip()]
+    size = sum(len(x[key].split()) for _, x, key, _ in rows)
+    if not words or not rows or size <= words * 1.15:
+        return
+    r = llm.ask_json(system, f"""Paroles d'une histoire, ligne par ligne ({size} mots) :
+{chr(10).join(f'{n}. {who} : {x[key]}' for n, (k, x, key, who) in enumerate(rows))}
+
+Resserre l'ensemble à {words} mots, soit {max(5, words // len(rows))} mots par ligne environ. Garde chaque événement et ce qui le cause, les prénoms et la fin. Retire les adjectifs, les répétitions et les phrases d'atmosphère. Une seule phrase par ligne, {len(rows)} lignes, dans le même ordre, sans étiquette.""",
+                     _obj(lignes=_arr(S, len(rows), len(rows))), temperature=.3, check=ctx.check)["lignes"]
+    new = [bare(t, who) for t, (_, _, _, who) in zip(r, rows)]
+    if all(new) and sum(len(t.split()) for t in new) < size:
+        for t, (k, x, key, _) in zip(new, rows):
+            scenes[k]["moved"] = scenes[k].get("moved") or t != x[key]
+            x[key] = t
 
 
 def bare(text, *names) -> str:

@@ -396,3 +396,38 @@ def test_derniere_phrase_raconte_au_lieu_de_philosopher(monkeypatch):
     b = {"fin": "Le corps de son frère est enfermé dans le mur du phare.", "promesse": "Où est son frère ?", "personnages": [{"nom": "Sidonie", "role": "gardienne"}]}
     monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"phrases": ["Le phare ne guide pas les vivants, il garde les morts.", "Son frère était enfermé dans le mur du phare depuis dix ans.", "La vérité dort dans la pierre.", ""]})
     assert fiction.last_words("s", b, Ctx).startswith("Son frère était enfermé")
+
+
+def test_un_fait_garde_sa_date(monkeypatch):
+    f = [{"id": "F1", "text": "La coque se brise.", "quote": "la coque se brise juste après 2 h 18 du matin", "source": "S1", "when": "15 avril 1912, 2 h 18"},
+         {"id": "F2", "text": "César attaque.", "quote": "Jules César entre en Gaule avec ses légions", "source": "S1", "when": "58 avant J.-C."}]
+    src = [{**SRC[0], "text": "La coque se brise juste après 2 h 18 du matin, l'arrière sombre à 2 h 20. Jules César entre en Gaule avec ses légions. Alésia tombe en 52."}]
+
+    def ask(system, user, schema, **_):
+        if "avis" in schema["properties"]:
+            return {"avis": [{"ok": "oui", "manque": ""}] * schema["properties"]["avis"]["minItems"]}
+        return {"verdicts": [{"index": k, "statut": "prouve", "preuves": [p], "correction": ""} for k, p in enumerate(["F1", "F1", "F2", "F2"])]}
+    monkeypatch.setattr(llm, "ask_json", ask)
+    v = verite.verify(["Le navire se brise à 2 h 20.", "La coque se brise après 2 h 18.", "En cinquante-deux avant notre ère, César attaque.", "En cinquante-huit avant notre ère, César attaque."], src, Ctx, f)
+    assert [x["ok"] for x in v] == [False, True, False, True] and "52" in v[2]["why"]
+
+
+def test_citation_d_un_seul_tenant():
+    page = "La coque se brise juste après 2 h 18 du matin. " + "Des témoins racontent autre chose sur le pont. " * 12 + "L'arrière du navire sombre enfin à 2 h 20."
+    assert verite.solid("La coque se brise juste après [...] sombre à 2 h 20") == "La coque se brise juste après"
+    assert not verite.quoted("La coque se brise juste après 2 h 18 du matin. L'arrière du navire sombre enfin à 2 h 20", page)
+    assert verite.dated("2 h 18", page) and not verite.dated("1914", page)
+    assert verite.digits("En mille neuf cent douze, il fait froid.") == "En 1912, il fait froid."
+
+
+def test_histoire_resserree_a_la_duree(monkeypatch):
+    s = [script.new_scene(narration="mot " * 20, visual="a") for _ in range(6)]
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"lignes": ["NARRATION : Sidonie allume la lampe."] * 6})
+    fiction.condense("s", {}, s, [], 70, Ctx)
+    assert all(x["narration"] == "Sidonie allume la lampe." for x in s)
+
+
+def test_sources_du_lieu_et_du_sujet_gardees(monkeypatch):
+    got = [{"title": t, "site": "W", "date": "", "text": "x", "kind": "encyclopedie", "frame": f} for t, f in (("Guerre des Gaules", 0), ("Gaulois (peuples)", 0), ("Gaule romaine", 0), ("Oppidum", 1))]
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"keep": [0]})
+    assert [s["title"] for s in verite.select({"prompt": "p", "_subject": "Gaulois"}, got, Ctx)] == ["Guerre des Gaules", "Oppidum", "Gaulois (peuples)"]
