@@ -11,7 +11,10 @@ try {
     Write-Host 'Téléchargement de la nouvelle version...'
     if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
     New-Item -ItemType Directory $tmp | Out-Null
-    Invoke-WebRequest 'https://codeload.github.com/XtremJump/FDV-TEST/zip/HEAD' -OutFile "$tmp\maj.zip" -UseBasicParsing
+    for ($essai = 1; ; $essai++) {
+        try { Invoke-WebRequest 'https://codeload.github.com/XtremJump/FDV-TEST/zip/HEAD' -OutFile "$tmp\maj.zip" -UseBasicParsing; break }
+        catch { if ($essai -ge 5) { throw }; Start-Sleep -Seconds (4 * $essai) }   # panne passagère du serveur
+    }
     New-Item -ItemType Directory "$tmp\neuf" | Out-Null
     & "$env:SystemRoot\System32\tar.exe" -xf "$tmp\maj.zip" -C "$tmp\neuf"
     if ($LASTEXITCODE -ne 0) { throw 'Archive illisible.' }

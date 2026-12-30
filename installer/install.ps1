@@ -52,7 +52,10 @@ try {
     $uv = Join-Path $bin 'uv.exe'
     if (-not (Test-Path $uv)) {
         $zip = Join-Path $env:TEMP 'fdv-uv.zip'; $tmp = Join-Path $env:TEMP 'fdv-uv'
-        Invoke-WebRequest "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip -UseBasicParsing
+        for ($essai = 1; ; $essai++) {
+            try { Invoke-WebRequest "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip" -OutFile $zip -UseBasicParsing; break }
+            catch { if ($essai -ge 5) { throw }; Start-Sleep -Seconds (4 * $essai) }   # panne passagère du serveur
+        }
         New-Item -ItemType Directory -Force $tmp | Out-Null
         Lancer "$env:SystemRoot\System32\tar.exe" -xf $zip -C $tmp
         Copy-Item (Get-ChildItem $tmp -Recurse -Filter uv.exe | Select-Object -First 1).FullName $uv
