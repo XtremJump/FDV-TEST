@@ -180,11 +180,14 @@ def write(brief, sources, ctx) -> tuple[dict, list]:
     found = verite.facts(brief, sources, ctx) if true else []
     src = verite.sheet(found, sources) if true else verite.text(sources)
     ctx.progress(.08, "Compréhension de la demande")
-    intent = demande.analyse(brief, src, ctx)
+    intent = demande.analyse(brief, "" if true else src, ctx)       # sinon les détails des sources passent pour des exigences
     sheet, spoken = demande.brief_text(intent), talks(brief)
     story = fiction.bible(system, brief, sheet, ctx) if brief.get("truth") == "invente" else None
     if story:
         sheet += "\n\nProjet de l'histoire, à suivre exactement :\n" + fiction.text(story)
+    acts = verite.outline(system, brief, found, max(1, round(total / shot_seconds(brief))), ctx) if true else []
+    if acts:
+        sheet += "\n\nDéroulé du récit, à suivre :\n" + verite.beats(acts)
     ctx.progress(.12, "Construction du plan")
     n_ch = max(1, min(12, round(total / 45)))
     plan = llm.ask_json(system, f"""Demande de l'utilisateur :
@@ -220,6 +223,9 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
     shot_schema = _obj(title=S, narration=S, emotion=_enum(EMOTIONS), visual=S, motion=S, shot=_enum(SHOTS), camera=_enum(CAMERAS), light=S,
                        nature=_enum(["fait", "reconstitution", "fiction"]), sources=_arr(S, hi=3), characters=_arr(S, hi=3), place=S, ambience=_enum(AMBIENCES),
                        sounds=_arr(_obj(what=S, when=_enum(MOMENTS)), hi=3), transition=_enum(TRANSITIONS), **talk)
+    if acts:      # la durée de chaque partie suit le nombre de faits : tous seront racontés, une seule fois
+        n = len(plan["chapters"])
+        cuts = [len(acts) * i // n for i in range(n + 1)]
     for k, ch in enumerate(plan["chapters"]):
         left = max(5, ch["seconds"] * scale)
         batches = max(1, round(left / 45))
@@ -227,6 +233,13 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
             ctx.progress(.2 + .6 * (k + b / batches) / len(plan["chapters"]), f"Écriture : {ch['title']}")
             sec = left / batches
             count = max(1, round(sec / shot_seconds(brief)))
+            mine = []
+            if acts:
+                part = acts[cuts[k]:cuts[k + 1]]
+                mine = part[len(part) * b // batches:len(part) * (b + 1) // batches]
+                if not mine:
+                    continue
+                count, sec = len(mine), total * len(mine) / len(acts)
             words = int(sec * WORDS_PER_SECOND * .92)
             ask = f"""Titre : {script['title']}. Plan : {' / '.join(c['title'] for c in plan['chapters'])}.
 Personnages : {'; '.join(c['name'] + ' (' + c['look'] + ')' for c in chars) or 'aucun'}.
@@ -236,6 +249,7 @@ Décors : {'; '.join(p['name'] + ' (' + p['look'] + ', ' + p['light'] + ')' for 
 Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’est le début'} »
 
 Écris {count} plans pour la partie « {ch['title']} » ({ch['summary']}){f', volet {b + 1} sur {batches}' if batches > 1 else ''}.
+{'Chaque plan raconte SES faits, et rien d’autre :' + chr(10) + verite.beats(mine) if mine else ''}
 {fiction.part(story, k * batches + b, len(plan['chapters']) * batches) if story else ''}
 {'Total des paroles, dialogues et narration réunis' if talk else 'Total de narration'} : environ {words} mots, soit {max(4, words // count)} mots par plan{', sauf si le genre demande peu de paroles' if brief['type'] in ('musical', 'film') else ''}.
 « motion » : ce qui bouge dans l'image, en anglais, un seul mouvement simple. « light » : la lumière, en anglais.
@@ -276,12 +290,14 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
             sc["checks"] = unsupported_numbers(sc["narration"], sources) + verite.period_errors(sc["narration"])
         _review_sets(system, brief, chars, places, src, ctx)
     if true:
+        _cover(system, intent, scenes, ctx)
         scenes, notes = verite.finish(system, script, scenes, sources, found, brief, ctx)
         script["facts"] = [{"text": f["text"], "source": f["source"]} for f in found]
     if story:
         script["story"] = story
         notes = ([] if clear else ["L'histoire reste difficile à suivre pour quelqu'un qui la découvre : relis le scénario avant de continuer."]) + [f"À relire, contradiction possible. {x}" for x in fiction.check(system, story, scenes, chars, ctx)]
-    _cover(system, intent, scenes, ctx)
+    if not true:
+        _cover(system, intent, scenes, ctx)
     for sc in scenes:
         _framing(sc)
     scenes = _short(_one_speaker(scenes, chars))

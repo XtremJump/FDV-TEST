@@ -188,37 +188,37 @@ def _alone(proof, sources) -> bool:
     return not any(marks and sum(f" {m} " in o for m in marks) / len(marks) >= .6 for o in others)
 
 
-def _judge(pairs, ctx) -> list[dict]:
-    """Second avis, sans contexte : la citation seule permet-elle d'affirmer la phrase entière ?"""
+def _judge(pairs, by, ctx) -> list[dict]:
+    """Second avis : la citation permet-elle d'affirmer la phrase entière ? Il connaît le titre de la page, pour savoir de qui parle « il » ou « le navire »."""
     from .script import S, _arr, _enum, _obj
     r = llm.ask_json("Tu es vérificateur de faits, strict et littéral. Tu juges uniquement d'après la citation fournie, jamais d'après tes connaissances.",
-                     "\n\n".join(f"{k}. PHRASE : {t}\nCITATION : {' / '.join(p['quote'] for p in proof)}" for k, (t, proof) in enumerate(pairs)) + f"""
+                     "\n\n".join(f"{k}. PHRASE : {t}\nCITATION : " + " / ".join(f"« {p['quote']} » (page « {by[p['source']]['title']} »)" for p in proof) for k, (t, proof) in enumerate(pairs)) + f"""
 
-Pour chacune des {len(pairs)} phrases, dans l'ordre : « oui » si la citation établit tout ce que la phrase affirme (une reformulation ou une traduction fidèle convient, un arrondi annoncé aussi), « non » si un élément n'y est pas.
+Pour chacune des {len(pairs)} phrases, dans l'ordre : « oui » si la citation établit tout ce que la phrase affirme (une reformulation ou une traduction fidèle convient, un arrondi annoncé aussi). Dans la citation, « il », « le navire » ou « ce dernier » désignent le sujet de la page ; un titre ou un sigle du même sujet (« RMS ») n'est pas un élément manquant, « non » si un élément n'y est pas.
 « manque » : l'élément absent de la citation, vide si « oui ».""", _obj(avis=_arr(_obj(ok=_enum(["oui", "non"]), manque=S), len(pairs), len(pairs))), temperature=0, check=ctx.check)
     return r["avis"]
 
 
-def _ask(rows, src, ctx):
+def _ask(rows, src, ctx, story=""):
     from .script import I, S, _arr, _enum, _obj
     return llm.ask_json("Tu es vérificateur de faits. Tu ne te sers que des sources fournies, jamais de tes connaissances.", f"""Sources :
 {src}
 
-Phrases à vérifier :
+{f'Récit complet, pour comprendre de qui et de quoi parle chaque phrase : « {story} »{chr(10)}{chr(10)}' if story else ''}Phrases à vérifier :
 {chr(10).join(f'{k}. {t}' for k, t in enumerate(rows))}
 
 Pour chaque phrase :
 « statut » : « prouve » si les sources disent tout ce qu'elle affirme ; « sans_fait » si elle n'affirme rien de vérifiable (question, transition, pure image) ; « non_prouve » sinon.
 « preuves » : si « prouve », une ou deux citations recopiées mot pour mot depuis la source, dans la langue d'origine, avec l'identifiant de la source.
-« correction » : si « non_prouve », la phrase réécrite en français pour ne garder que ce que les sources disent, naturelle à l'oral, de longueur proche ; vide si rien n'est récupérable.""",
+« correction » : si « non_prouve », la phrase réécrite en français pour ne garder que ce que les sources disent, naturelle à l'oral, de longueur proche, sans répéter un fait déjà dit dans une autre phrase ; vide si rien n'est récupérable.""",
                         _obj(verdicts=_arr(_obj(index=I, statut=_enum(["prouve", "sans_fait", "non_prouve"]), preuves=_arr(_obj(source=S, quote=S), hi=2), correction=S), len(rows), len(rows))), temperature=.1, check=ctx.check)["verdicts"]
 
 
-def verify(rows, sources, ctx, found=None) -> list[dict]:
+def verify(rows, sources, ctx, found=None, story="") -> list[dict]:
     """Un verdict par phrase : {ok, proofs, fix, why}."""
     from .script import unsupported_numbers
     by, src, out = {s["id"]: s for s in sources}, sheet(found, sources) if found else text(sources), [{"ok": False, "proofs": [], "fix": "", "why": "Aucune preuve trouvée."} for _ in rows]
-    for v in _ask(rows, src, ctx):
+    for v in _ask(rows, src, ctx, story):
         k = v["index"]
         if not 0 <= k < len(rows):
             continue
@@ -235,7 +235,7 @@ def verify(rows, sources, ctx, found=None) -> list[dict]:
             o["proofs"] = proof
     todo = [k for k, o in enumerate(out) if o["proofs"]]
     if todo:
-        for k, a in zip(todo, _judge([(rows[k], out[k]["proofs"]) for k in todo], ctx)):
+        for k, a in zip(todo, _judge([(rows[k], out[k]["proofs"]) for k in todo], by, ctx)):
             out[k]["ok"] = a["ok"] == "oui"
             out[k]["why"] = "" if out[k]["ok"] else f"Non établi par la source : {a['manque']}"
     return out
@@ -251,7 +251,7 @@ def prove(scenes, sources, ctx, rounds=3, found=None) -> tuple[list, list[str]]:
         change = {}
         for i in range(0, len(rows), 8):
             ctx.progress(.84 + .12 * (tour + i / len(rows)) / rounds, f"Preuves : phrase {i + 1} sur {len(rows)}" + (", après correction" if tour else ""))
-            for t, v in zip(rows[i:i + 8], verify(rows[i:i + 8], sources, ctx, found)):
+            for t, v in zip(rows[i:i + 8], verify(rows[i:i + 8], sources, ctx, found, " ".join(s["narration"] for s in scenes))):
                 if v["ok"]:
                     done[t] = v["proofs"]
                 elif tour < rounds - 1 and v["fix"] and v["fix"] != t:
@@ -265,6 +265,7 @@ def prove(scenes, sources, ctx, rounds=3, found=None) -> tuple[list, list[str]]:
             if new != " ".join(parts):
                 s["corrected"], s["moved"] = "Narration ramenée à ce que disent les sources.", True
                 s["narration"] = new
+    _once(scenes)
     kept = []
     for s in scenes:
         if not s["narration"].strip():
@@ -278,6 +279,45 @@ def prove(scenes, sources, ctx, rounds=3, found=None) -> tuple[list, list[str]]:
     if not any(s["proofs"] for s in kept):
         raise UserError("Les sources trouvées ne permettent de prouver aucune phrase, donc rien n'a été gardé. Précise le sujet, ou colle un ou deux liens d'articles.")
     return kept, [f"Phrase retirée, faute de preuve : « {t} »" for t in cut]
+
+
+def _once(scenes):
+    """Un fait n'est raconté qu'une fois : une phrase qui en redit une autre disparaît."""
+    told = []
+    for s in scenes:
+        new = []
+        for t in sentences(s["narration"]):
+            w = set(_flat(t).split())
+            if w and not any(len(w & o) / min(len(w), len(o)) > .75 for o in told if min(len(w), len(o)) > 3 or w == o):
+                new.append(t)
+                told.append(w)
+        s["narration"] = " ".join(new)
+
+
+def outline(system, brief, found, count, ctx) -> list[list[dict]]:
+    """Avant d'écrire : quels faits raconter, et dans quel ordre. Un plan, un ou deux faits, jamais deux fois le même."""
+    from .script import S, _arr, _obj
+    by = {f["id"]: f for f in found}
+    count = min(count, len(found))
+    r = llm.ask_json(system, f"""Demande : « {brief['prompt']} »
+
+Faits prouvés :
+{chr(10).join(f"{f['id']}. {f['text']}" for f in found)}
+
+Choisis de quoi raconter une histoire en {count} plans, comme un grand documentaire : un premier plan qui accroche par un fait étonnant ou une menace, puis les événements dans l'ordre où ils sont arrivés, puis une conséquence forte pour finir.
+Garde les faits qui répondent à la demande, se voient et touchent. Laisse de côté les anecdotes hors sujet : films, chansons, autres événements. Pour chaque plan, dans l'ordre du récit : les numéros d'un ou deux faits. Un fait ne sert qu'une fois.""",
+                     _obj(plans=_arr(_obj(faits=_arr(S, 1, 2)), count, count)), temperature=.3, check=ctx.check)
+    seen, out = set(), []
+    for p in r["plans"]:
+        ids = [k for k in dict.fromkeys(x.strip(" .[]") for x in p["faits"]) if k in by and k not in seen]
+        seen |= set(ids)
+        out += [[by[k] for k in ids]] if ids else []
+    return out
+
+
+def beats(plans) -> str:
+    """Le déroulé, tel qu'il est donné au scénariste."""
+    return "\n".join(f"Plan {k + 1} : " + " ".join(f"{f['text']} [{f['source']}]" for f in p) for k, p in enumerate(plans))
 
 
 def _copied(sentence, sources, run=9) -> bool:

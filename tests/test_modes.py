@@ -235,3 +235,16 @@ def test_chaque_evenement_est_confie_a_une_partie():
     b = {"chronologie": [{"evenement": x} for x in "abcde"], "fin": "z"}
     t = [fiction.part(b, k, 3) for k in range(3)]
     assert all(sum(f" {x} " in f" {p} ".replace(";", " ").replace(".", " ") for p in t) == 1 for x in "abcde") and "la fin : z" in t[2] and "la fin" not in t[0]
+
+
+def test_deroule_sans_fait_repete(monkeypatch):
+    found = [{"id": f"F{k}", "text": f"fait {k}", "quote": "q", "source": "S1"} for k in range(1, 5)]
+    monkeypatch.setattr(llm, "ask_json", lambda *a, **k: {"plans": [{"faits": ["F2", "F9"]}, {"faits": ["F2"]}, {"faits": ["F4.", "F1"]}]})
+    o = verite.outline("s", {"prompt": "p"}, found, 3, Ctx)
+    assert [[f["id"] for f in p] for p in o] == [["F2"], ["F4", "F1"]] and verite.beats(o).startswith("Plan 1 : fait 2 [S1]")
+
+
+def test_meme_phrase_dite_une_seule_fois():
+    s = [script.new_scene(narration="Le navire coule dans l'Atlantique Nord en 1912. Il fait froid."), script.new_scene(narration="Le navire Titanic coule dans l'Atlantique Nord en avril 1912. Les canots s'éloignent.")]
+    verite._once(s)
+    assert s[1]["narration"] == "Les canots s'éloignent." and s[0]["narration"].endswith("Il fait froid.")
