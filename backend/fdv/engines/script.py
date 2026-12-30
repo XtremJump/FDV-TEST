@@ -403,7 +403,7 @@ def _alone(visual, who, others) -> str:
     """Retire de l'image les phrases qui parlent d'un autre personnage ou du groupe : répétées à côté d'un nouveau cadrage, elles font dessiner chacun deux fois."""
     group = r"\b(?:two|both|each other|one another|together|brothers|sisters|couple|pair|they|their)\b"
     names = "|".join(re.escape(n) for n in others if n)
-    keep = [t for t in re.split(r"(?<=[.!?])\s+", visual.strip()) if t and not re.search(group, t, re.I) and not (names and re.search(rf"\b(?:{names})\b", t))]
+    keep = [t for t in re.split(r"(?<=[.!?])\s+", visual.strip()) if t and not re.search(group, t, re.I) and not re.search(_KIN, t, re.I) and not (names and re.search(rf"\b(?:{names})\b", t))]
     return " ".join(keep) or f"{who} speaks, face clearly visible, looking at someone out of frame"
 
 
@@ -416,12 +416,17 @@ def acting(s) -> str:
     return next((FACES[l["emotion"]] for l in s.get("dialogue") or [] if l.get("emotion") in FACES), "")
 
 
+_KIN = r"\b(?:(?:his|her|the) (?:\w+ )?(?:brother|sister|father|mother|son|daughter|wife|husband|friend|rival|sibling|companion)|the other (?:man|woman|one|brother|sister))\b"
+
+
 def _seen(scenes, chars):
     """Un personnage nommé dans l'image y est visible : sans son portrait, le générateur dessine un inconnu à sa place."""
     for s in scenes:
         for c in chars:
             if c["id"] not in s["characters"] and len(s["characters"]) < 3 and re.search(rf"\b{re.escape(c['name'])}\b", s["visual"]):
                 s["characters"] = s["characters"] + [c["id"]]
+        if len(chars) == 2 and len(s["characters"]) == 1 and re.search(_KIN, s["visual"], re.I):      # « He looks down at his brother » : l'autre, sans son prénom
+            s["characters"] = s["characters"] + [c["id"] for c in chars if c["id"] not in s["characters"]]
 
 
 def _same_hour(scenes):

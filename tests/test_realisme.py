@@ -694,3 +694,12 @@ def test_voix_selon_le_portrait_et_paroles_dites_par_le_personnage():
     script._quotes(sc, c)
     assert sc[0]["narration"] == "La tempête secoue la tour. La lampe baisse." and sc[1]["narration"] == ""
     assert sc[1]["dialogue"] == [{"who": "a", "text": "Qui es-tu ?", "emotion": "peur"}] and not sc[2]["dialogue"]
+
+
+def test_frere_sans_prenom():
+    """Cas réel : « He looks down at his brother » avec un seul personnage déclaré donnait un deuxième homme sans tête."""
+    c = [{"id": "a", "name": "Pierre"}, {"id": "b", "name": "Luc"}]
+    sc = [script.new_scene(visual="Pierre stands by the sink. He looks down at his brother.", characters=["a"], dialogue=[{"who": "a", "text": "Non.", "emotion": "colere"}])]
+    script._seen(sc, c)
+    r = script._one_speaker(sc, c)[0]
+    assert sc[0]["characters"] == ["a", "b"] and r["shot"] == "epaule" and "his brother" not in r["visual"] and "by the sink" in r["visual"]
