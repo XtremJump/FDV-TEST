@@ -245,7 +245,7 @@ def news(web, plan, focus, want=4) -> list[dict]:
         if len(out) >= want or site in sites:
             continue
         try:
-            a = web.article(x["url"], "presse", focus)
+            a = web.article(x["url"], "presse", focus, 6000)
         except httpx.HTTPError:
             continue
         if a and len(words(a["title"], a["text"]) & focus) >= need:
@@ -288,7 +288,7 @@ def collect(plan, links=(), check=None) -> tuple[list[dict], list[str]]:
     focus = words(*plan["fr"], *plan["en"], *plan.get("mots", []))
     for u in links:
         try:
-            a = web.article(u, "lien", focus, 3200)
+            a = web.article(u, "lien", focus, 24_000)
         except httpx.HTTPError:
             a = None
         out += [a] if a else []
@@ -296,7 +296,7 @@ def collect(plan, links=(), check=None) -> tuple[list[dict], list[str]]:
             notes.append(f"Ce lien n'a pas pu être lu (page protégée, payante ou absente) : {u[:120]}")
     online = bool(out)
     try:
-        wiki = research.search(plan["fr"], total=3 if plan["recent"] else 5, budget=4200, check=check)
+        wiki = research.search(plan["fr"], total=3 if plan["recent"] else 5, full=True, check=check)
         out += [{**s, "kind": "encyclopedie", "date": "", "site": "Wikipédia"} for s in wiki]
         online = True
     except (httpx.HTTPError, KeyError, ValueError):

@@ -123,6 +123,7 @@ Réécris les {len(rows)} lignes, dans le même ordre, pour que toute l'histoire
 {f"Narration et dialogues : environ {words} mots en tout, une ou deux phrases par ligne." if words else "Longueur proche de l'actuelle, une ou deux phrases courtes par ligne."} Français pour les paroles, anglais pour IMAGE, sans étiquette. L'image montre l'action racontée.""", _obj(lignes=_arr(S, len(rows), len(rows))), temperature=.5, check=ctx.check)["lignes"]
         for (k, x, key, _), new in zip(rows, fix):
             if new.strip():
+                scenes[k]["moved"] = scenes[k].get("moved") or new.strip() != x[key]
                 scenes[k]["sounds_old"] = scenes[k].get("sounds_old") or key == "visual" and new.strip() != x[key]
                 x[key] = new.strip()
 
@@ -164,7 +165,7 @@ Pour chacune : le numéro de la ligne à corriger, le problème en une phrase, e
             if new and new != x[key] and len(new) < 2.5 * len(x[key]) + 60:
                 if key == "visual":
                     scenes[k]["sounds_old"] = True
-                x[key] = new
+                x[key], scenes[k]["moved"] = new, True
                 scenes[k]["corrected"] = f"Cohérence : {e['probleme']}"
         if not left:
             break

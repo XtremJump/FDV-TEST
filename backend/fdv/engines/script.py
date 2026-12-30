@@ -187,15 +187,17 @@ def write(brief, sources, ctx) -> tuple[dict, list]:
     total = max(10, int(brief["duration"]))
     system, factual, true, notes = _system(brief), verite.factual(brief), brief.get("truth") == "vrai", []
     found = verite.facts(brief, sources, ctx) if true else []
-    src = verite.sheet(found, sources) if true else verite.text(sources)
+    src = "" if true else verite.text(sources)
     ctx.progress(.08, "Compréhension de la demande")
-    intent = demande.analyse(brief, "" if true else src, ctx)       # sinon les détails des sources passent pour des exigences
+    intent = demande.analyse(brief, src, ctx)       # sinon les détails des sources passent pour des exigences
     sheet, spoken = demande.brief_text(intent), talks(brief)
     story = fiction.bible(system, brief, sheet, ctx, round(total / shot_seconds(brief))) if brief.get("truth") == "invente" else None
     if story:
         sheet += "\n\nProjet de l'histoire, à suivre exactement :\n" + fiction.text(story)
-    acts = verite.outline(system, brief, found, max(1, round(total / shot_seconds(brief))), ctx) if true else []
+    acts = verite.outline(system, brief, found, max(1, round(total / shot_seconds(brief))), ctx, sheet) if true else []
     if acts:
+        found = verite.reserve(found, acts)
+        src = verite.sheet(found, sources)
         sheet += "\n\nDéroulé du récit, à suivre :\n" + verite.beats(acts)
     ctx.progress(.12, "Construction du plan")
     n_ch = max(1, min(12, round(total / 45)))
@@ -215,7 +217,7 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
 « music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
 « characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, origine, teint, forme du visage, yeux, couleur et coupe des cheveux, barbe, carrure, tenue). Rien n'est laissé au hasard : le générateur choisirait autre chose à chaque plan. Les membres d'une même famille partagent l'origine, le teint, les yeux et la couleur des cheveux, et se distinguent par l'âge, la coupe, la barbe et la tenue. Liste vide sinon.
 « places » : les décors qui reviennent dans plusieurs plans, avec une description fixe en anglais. Commence par la région réelle et son climat, avec ses plantes et son sol (« temperate oak forest of northern Gaul, damp green meadows »), puis : relief, végétation ou architecture, matières, couleurs, objets repères ; « light » : heure et météo ; « inside » : vrai pour un intérieur. Un décor est un seul endroit : l'intérieur d'une hutte et le village autour sont deux décors.
-« facts » : les faits essentiels, chacun avec l'identifiant de sa source (vide si aucune).""",
+{'Météo, lune, lumière, mer, matières et objets des décors : ce que disent les sources, jamais le contraire. Ce qu’elles ne disent pas reste simple et neutre.' + chr(10) if true else ''}« facts » : les faits essentiels, chacun avec l'identifiant de sa source (vide si aucune).""",
                         _obj(title=S, synopsis=S, look=S, music=S, characters=_arr(_obj(name=S, look=S, voice=_enum(["homme", "femme", "homme âgé", "femme âgée", "jeune homme", "jeune femme"])), hi=5),
                              places=_arr(_obj(name=S, look=S, light=S, inside={"type": "boolean"}), hi=6),
                              chapters=_arr(_obj(title=S, summary=S, seconds=I), n_ch, n_ch), facts=_arr(_obj(text=S, source=S), hi=14)), check=ctx.check)
@@ -287,7 +289,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
                                nature={"fait": "source" if srcs else "a_verifier", "reconstitution": "reconstitution", "fiction": "a_verifier" if factual else "fiction"}[s["nature"]],
                                seed=len(scenes) + 1)
                 if mine:
-                    sc["planned"] = [f["text"] for f in mine[n]]      # secours si la phrase du scénariste ne tient pas
+                    sc["planned"] = [f["text"] for f in mine[n]["faits"]]      # secours si la phrase du scénariste ne tient pas
                 scenes.append(sc)
                 told += " " + sc["narration"]
     for sc in scenes:
@@ -312,6 +314,8 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         notes = ([] if clear else ["L'histoire reste difficile à suivre pour quelqu'un qui la découvre : relis le scénario avant de continuer."]) + [f"À relire, contradiction possible. {x}" for x in fiction.check(system, story, scenes, chars, ctx)]
     if not true:
         _cover(system, intent, scenes, ctx)
+        scenes = _short(scenes)
+    verite.match_images(system, scenes, ctx, src if true else "\n".join(story["regles"] + story["lieux"]) if story else "")
     for sc in scenes:
         _framing(sc)
     for sc in scenes:
@@ -321,6 +325,9 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     _seen(scenes, chars)
     _same_hour(scenes)
     scenes = _short(_one_speaker(scenes, chars))
+    for sc in scenes:
+        for k in ("moved", "twin", "planned"):
+            sc.pop(k, None)
     cinema.direct(scenes, places)
     script["notes"] = notes
     return script, scenes
@@ -346,8 +353,8 @@ def _short(scenes):
             out.append(s)
             continue
         m = min(range(1, len(parts)), key=lambda k: abs(len(" ".join(parts[:k])) - len(" ".join(parts[k:]))))
-        out.append({**s, "narration": " ".join(parts[:m]), "transition": "coupe"})
-        out.append({**s, "id": new_id(), "assets": {}, "narration": " ".join(parts[m:]), "sounds": [x for x in s["sounds"] if x["when"] == "continu"],
+        out.append({**s, "narration": " ".join(parts[:m]), "transition": "coupe", "moved": True})
+        out.append({**s, "id": new_id(), "assets": {}, "moved": True, "twin": True, "narration": " ".join(parts[m:]), "sounds": [x for x in s["sounds"] if x["when"] == "continu"],
                     "shot": "plan_moyen" if s["shot"] in cinema.WIDE else "plan_large"})
     for k, s in enumerate(out):
         s["seed"] = k + 1
@@ -568,14 +575,16 @@ def _review_sets(system, brief, chars, places, src, ctx):
 {'Sources :' + chr(10) + src if src else ''}
 
 Descriptions en anglais, recopiées dans chaque image de la vidéo :
-{chr(10).join(f"{k}. {x['name']} : {x['look']}" for k, x in enumerate(rows))}
+{chr(10).join(f"{k}. {x['name']} : {x['look']}" + (f" Lumière : {x['light']}" if x.get('light') else '') for k, x in enumerate(rows))}
 
-Cherche les vraies erreurs : mot français mal traduit (« cratère », le vase grec, n'est pas un trou), objet, vêtement, plante ou bâtiment d'une autre époque ou d'un autre lieu, chose impossible.
-Pour chacune : le numéro et la description entière corrigée, en anglais. Liste vide si tout est juste.""",
-                     _obj(errors=_arr(_obj(index=I, look=S), hi=len(rows))), temperature=.2, check=ctx.check)
+Cherche les vraies erreurs : mot français mal traduit (« cratère », le vase grec, n'est pas un trou), objet, vêtement, plante ou bâtiment d'une autre époque ou d'un autre lieu, chose impossible, météo, lune, lumière ou matière que les sources démentent.
+Pour chacune : le numéro et la description entière corrigée, en anglais, et « light », la lumière et la météo corrigées pour un décor (vide pour un personnage). Liste vide si tout est juste.""",
+                     _obj(errors=_arr(_obj(index=I, look=S, light=S), hi=len(rows))), temperature=.2, check=ctx.check)
     for e in r["errors"]:
         if 0 <= e["index"] < len(rows) and len(e["look"].strip()) > 15:
-            rows[e["index"]]["look"] = e["look"].strip()
+            rows[e["index"]]["look"] = e["look"].split(" Lumière :")[0].strip()
+            if rows[e["index"]].get("light") and e.get("light", "").strip():
+                rows[e["index"]]["light"] = e["light"].strip()
 
 
 def sounds_for(scenes, brief, check=None) -> list[dict]:

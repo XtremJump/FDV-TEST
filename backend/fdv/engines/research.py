@@ -34,7 +34,26 @@ def is_fiction(text, asked="", title="") -> bool:
     return bool(re.search(rf"\b(?:est|sont|was|is|are) (?:un|une|le|la|les|l'|des|a|an|the)\b[^.]{{0,70}}?\b(?:{_WORK})", plain(text[:400])))
 
 
-def search(queries, *, per_query=2, total=5, budget=1700, check=None) -> list[dict]:
+_TAIL = r"notes?\b|references?|bibliographie|voir aussi|annexes?|liens externes|articles connexes|filmographie|bibliography|see also|external links|further reading|sources"
+
+
+def whole(extract, limit=120_000) -> str:
+    """La page entière, titres de parties compris, sans les listes de fin."""
+    from .demande import plain
+    out, skip = [], False
+    for line in extract.split("\n"):
+        line = line.strip()
+        if m := re.fullmatch(r"(=+) *(.+?) *=+", line):
+            if len(m[1]) == 2:
+                skip = bool(re.match(_TAIL, plain(m[2])))
+            if not skip:
+                out.append(f"== {m[2]} ==")
+        elif len(line) > 40 and not skip:
+            out.append(line)
+    return "\n".join(out)[:limit]
+
+
+def search(queries, *, per_query=2, total=5, budget=1700, check=None, full=False) -> list[dict]:
     """Renvoie [{id, title, url, text}]. Liste vide si Internet est absent : l'appelant le signale."""
     out, seen = [], set()
     with httpx.Client(timeout=15, headers=UA, follow_redirects=True) as c:
@@ -52,6 +71,9 @@ def search(queries, *, per_query=2, total=5, budget=1700, check=None) -> list[di
                     pg = _call(c, lang, action="query", prop="extracts|info", explaintext=1, inprop="url", redirects=1, titles=h["title"])["query"]["pages"][0]
                     pars = [p.strip() for p in pg.get("extract", "").split("\n") if len(p.strip()) > 80 and not p.startswith("=")]
                     if not pars or is_fiction(pars[0], " ".join(queries), h["title"]):
+                        continue
+                    if full:
+                        out.append({"id": f"S{len(out) + 1}", "title": pg["title"], "url": pg["fullurl"], "lang": lang, "text": whole(pg["extract"])})
                         continue
                     words = {w for w in re.findall(r"\w{4,}", " ".join(queries).lower())}
                     best = sorted(range(1, len(pars)), key=lambda i: -_score(pars[i], words))
