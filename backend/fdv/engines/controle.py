@@ -100,7 +100,7 @@ _SYS = ("You are the picky quality supervisor of a film studio. You inspect AI-g
 def _ask(prompt, images, check=None, extra=None):
     from .script import I, S, _arr, _enum, _obj
     r = llm.ask_json(_SYS, prompt, _obj(seen=S, subjects=_arr(_obj(what=S, left_end=S, right_end=S, heads=I, limbs=S), hi=8), defects=_arr(_obj(kind=_enum(KINDS), where=S, detail=S, severity=I), hi=6), matches={"type": "boolean"}, realism=I, fix=S, **(extra or {})),
-                     temperature=.1, check=check, images=images)
+                     temperature=.1, check=check, images=images, limit=2000)
     for x in r["subjects"]:      # recompté ici : le modèle décrit parfois deux têtes sans en tirer la conclusion
         if x["heads"] > 1 and not any(d["kind"] in ("double", "anatomie") and d["severity"] >= 3 for d in r["defects"]):
             r["defects"].append({"kind": "double", "where": x["what"][:80], "detail": f"{x['heads']} têtes sur un seul corps", "severity": 3})
@@ -142,7 +142,8 @@ def _place(r, view, climates, asked, check=None, period=""):
     """Le lieu et le nombre de sujets sont regardés à part, sans dire au modèle ce qu'on attend : sinon il répond ce qu'on espère. La comparaison est faite ici."""
     from .script import I, S, _enum, _obj
     zones = [k for k in CLIMATES if k not in ("espace", "mer") or k in climates]      # sinon un village poussiéreux devient « espace »
-    p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(zones), second=_enum(zones), people=I, zip={"type": "boolean"}, fittings=S), temperature=.1, check=check, images=[view])
+    p = llm.ask_json(_SYS, _PLACE, _obj(trees=S, ground=S, walls=S, climate=_enum(zones), second=_enum(zones), people=I, zip={"type": "boolean"}, fittings=S), temperature=.1, check=check, images=[view], limit=600,
+                     silent={"trees": "", "ground": "", "walls": "", "climate": "invisible", "second": "invisible", "people": asked, "zip": False, "fittings": ""})
     if climates == ["mer"]:
         # En pleine mer, le modèle répond par la température (« continental froid ») : seule la terre ferme est une erreur.
         ashore = re.search(r"(?<!no )(?<!without )(?<!not )\b(?:trees?|oaks?|palms?|grass|bushes|forest|meadow|soil|sand)\b", f"{p['trees']} . {p['ground']}", re.I)
@@ -179,11 +180,11 @@ def _count(r, views, check=None):
         if not 2 <= x["number"] <= 8 or re.search(r"\b(?:people|persons?|m[ae]n|wom[ae]n|child\w*|crowd)\b", x["what"], re.I):
             continue
         seen = llm.ask_json("You describe pictures exactly.", f"Count the {x['what']} in this picture.\n\"list\": name each one from left to right with its position.\n\"number\": how many you listed. 0 if they are hidden or impossible to count.",
-                             _obj(list=S, number=I), temperature=.1, check=check, images=views[:1])["number"]
+                             _obj(list=S, number=I), temperature=.1, check=check, images=views[:1], limit=500, silent={"number": 0})["number"]
         if seen in (0, x["number"]):
             continue
         again = llm.ask_json("You describe pictures exactly.", f"Picture 1 is the whole picture, the others are enlarged halves of the same picture. How many {x['what']} does picture 1 really show? Some may be partly hidden by another.\n\"why\": what you see. \"number\": the exact count.",
-                             _obj(why=S, number=I), temperature=.1, check=check, images=views)["number"]
+                             _obj(why=S, number=I), temperature=.1, check=check, images=views, limit=500, silent={"number": 0})["number"]
         if again not in (0, x["number"]):
             r["defects"].append({"kind": "objet", "where": "", "detail": f"{x['what']} : {again} au lieu de {x['number']}", "severity": 3})
             r["fix"] = f"exactly {x['number']} {x['what']}, all visible" + (". " + r["fix"] if r["fix"] else "")
@@ -195,9 +196,9 @@ def _heads(r, halves, check=None):
     for v in halves:
         # Mots vérifiés sur 36 vraies images : demander « où sont les yeux » faisait écrire des coordonnées, et le bas d'une image verticale passait pour un corps sans tête.
         p = llm.ask_json("You describe pictures exactly.", """This is an enlarged part of a picture.
-"why": for each person large enough to see a face and whose shoulders are visible, say if the forehead and eyes are visible, seen from behind, cut by the edge of the picture, or covered by an object, and which one.
+"why": at most 25 words, only the three largest persons: for each person large enough to see a face and whose shoulders are visible, say if the forehead and eyes are visible, seen from behind, cut by the edge of the picture, or covered by an object, and which one.
 "covered": number of persons whose forehead and eyes are covered by an OBJECT inside the picture. Seen from behind, in shadow, or cut by the edge of the picture = 0.""",
-                         _obj(why=S, covered=I), temperature=.1, check=check, images=[v])
+                         _obj(why=S, covered=I), temperature=.1, check=check, images=[v], limit=400, silent={"covered": 0})
         if p.get("covered", 0) > 0:
             r["defects"].append({"kind": "visage", "where": "", "detail": "une personne sans tête visible", "severity": 3})
             r["fix"] = "every person's head and face are fully visible, nothing in front of them" + (". " + r["fix"] if r["fix"] else "")
@@ -220,7 +221,7 @@ def _confirm(views, claim, normal, check=None) -> bool:
 {normal}
 "evidence": describe precisely what is really visible at that place, without repeating the report.
 "innocent": the most ordinary explanation of what the colleague saw.
-"real": true only if the evidence cannot be explained in an ordinary way and an attentive viewer would notice it.""", _obj(evidence=S, innocent=S, real={"type": "boolean"}), temperature=.1, check=check, images=views)
+"real": true only if the evidence cannot be explained in an ordinary way and an attentive viewer would notice it.""", _obj(evidence=S, innocent=S, real={"type": "boolean"}), temperature=.1, check=check, images=views, limit=600, silent={"real": True})
     return bool(r["real"])
 
 
@@ -281,7 +282,7 @@ def _best(files, wanted, photo, check) -> int:
 
 For each one, in one sentence: {'what looks computer-generated or wrong, and what looks like a real photograph' if photo else 'its errors and its qualities'}.
 Then "best": the number (1 to {len(files)}) of the one a demanding director would keep: correct anatomy first, then {'closest to a real photograph' if photo else 'visual quality'}, then fidelity to the request.""",
-                         _obj(notes=_arr(S, len(files), len(files)), best=I), temperature=.1, check=check, images=views)
+                         _obj(notes=_arr(S, len(files), len(files)), best=I), temperature=.1, check=check, images=views, limit=900, silent={"best": 1})
     return min(len(files), max(1, r["best"])) - 1
 
 
@@ -326,7 +327,7 @@ def review_clip(src, wanted, *, until=None, photo=True, check=None) -> dict:
         for turn, marks in enumerate(((0, .25, .5, .75, 1), (0, .12, .37, .62, .87))):
             views = [_shot(src, t, f"{turn}{k}", at=end * f, side=768) for k, f in enumerate(marks)]
             r = llm.ask_json(_SYS, _CLIP.format(n=len(views), wanted=wanted), _obj(seen=S, ordinary=_arr(S, hi=8), pours=S, defects=_arr(_obj(kind=_enum(MOVES), detail=S, severity=I), hi=5), alive={"type": "boolean"}, newcomer=S, newcomer_fits={"type": "boolean"}),
-                             temperature=.1, check=check, images=views)
+                             temperature=.1, check=check, images=views, limit=2000)
             seen, alive = seen or r["seen"], alive or r["alive"]
             if not _no(r["pours"]) and not any(d["kind"] == "apparition" for d in r["defects"]):
                 r["defects"].append({"kind": "apparition", "detail": r["pours"][:120], "severity": 2})

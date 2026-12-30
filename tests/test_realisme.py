@@ -785,3 +785,20 @@ def test_paquebot_en_pleine_mer(monkeypatch):
     for x in r:
         controle._count(x, ["a", "b", "c"])
     assert [len(x["defects"]) for x in r] == [1, 0, 0] and "3 au lieu de 4" in r[0]["defects"][0]["detail"]
+
+
+def test_reponse_coupee_sans_recommencer(monkeypatch):
+    """Cas réel : devant un pont plein de silhouettes, le modèle écrivait 6 000 jetons, trois fois de suite."""
+    from contextlib import contextmanager
+
+    from fdv.engines import llm
+    envois = []
+
+    @contextmanager
+    def stream(method, url, json, timeout):
+        envois.append(json)
+        yield type("R", (), {"status_code": 200, "iter_lines": lambda self: iter(['{"message": {"content": "{\\"why\\": \\"un homme, un homme"}}'])})()
+    monkeypatch.setattr(llm, "available", lambda: (True, ""))
+    monkeypatch.setattr(llm.httpx, "stream", stream)
+    assert llm.ask_json("", "", {}, limit=400, silent={"covered": 0}) == {"covered": 0} and len(envois) == 1
+    assert 400 in (envois[0].get("max_tokens"), envois[0].get("options", {}).get("num_predict"))
