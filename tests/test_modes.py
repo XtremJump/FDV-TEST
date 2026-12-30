@@ -170,6 +170,10 @@ def test_oeuvre_de_fiction_ecartee():
     assert research.is_fiction(asterix, "Village gaulois") and not research.is_fiction(asterix, "La bande dessinée Astérix")
     assert not research.is_fiction("Le Titanic est un paquebot transatlantique britannique qui fait naufrage en 1912. Un film en est tiré.", "Titanic")
     assert not research.is_fiction("Les Gaulois sont les peuples protohistoriques de la Gaule.", "Village gaulois")
+    assert research.is_fiction("Le Village d'Astérix et Obélix (ou village gaulois) est un village fictif situé en Armorique.", "Village gaulois", "Village d'Astérix et Obélix")
+    assert not research.is_fiction("The Colosseum is an ancient Roman amphitheatre in Rome.", "Colisée")
+    assert not research.is_fiction(asterix, "Histoire de la création d'Astérix", "Astérix")
+    assert research.is_fiction("Titanic est un film dramatique américain sorti en 1997.", "Naufrage du Titanic", "Titanic (film, 1997)")
 
 
 def test_decor_mal_traduit_corrige(monkeypatch):
