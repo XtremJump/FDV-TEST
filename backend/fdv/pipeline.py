@@ -398,7 +398,7 @@ def do_clips(ctx, pid, sids, force=False):
             if see:
                 ctx.span(a + (b - a) * (.92 + .08 * j / len(left)), a + (b - a) * (.92 + .08 * (j + 1) / len(left)))
                 ctx.progress(0, f"Contrôle du plan {j + 1} sur {len(left)}")
-                r = judge(pid, controle.review_clip, raw, wanted(d, s) + "\nMovement: " + s["motion_prompt"], until=clip_plan(d, s)["place"]["duration"], photo=is_photo(d), check=ctx.check)
+                r = judge(pid, controle.review_clip, raw, wanted(d, s) + "\nMovement: " + s["motion_prompt"], empty=not script.peopled(s), until=clip_plan(d, s)["place"]["duration"], photo=is_photo(d), check=ctx.check)
                 t.update({k: v for k, v in keep(r).items() if k != "fix"}, alive=bool(r and r.get("alive")))
             else:
                 t["issues"] = " ; ".join(controle.measure_clip(raw))
