@@ -23,7 +23,7 @@ try {
     if ($Attendre -and (Get-Process -Id $Attendre -ErrorAction SilentlyContinue)) {
         Write-Host "`nFerme la fenêtre de FDV Studio pour continuer." -ForegroundColor Yellow
         Wait-Process -Id $Attendre
-        Start-Sleep 2
+        Start-Sleep 4
     }
     foreach ($d in 'backend', 'installer') {
         $cible = Join-Path $Dossier $d

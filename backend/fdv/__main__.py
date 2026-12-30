@@ -88,6 +88,34 @@ def check() -> int:
     return bad
 
 
+def follow(url):
+    """Fenêtre ouverte sur un logiciel déjà lancé : elle se ferme avec lui, sinon elle bloquerait une mise à jour."""
+    lost = 0
+    while lost < 2:
+        time.sleep(.6)
+        try:
+            httpx.get(url + "/api/pilote/ping", timeout=5)
+            lost = 0
+        except httpx.HTTPError:
+            lost += 1
+    os._exit(0)
+
+
+def window(url, guest=False) -> bool:
+    """Affiche la fenêtre jusqu'à sa fermeture. Faux si elle est indisponible."""
+    try:
+        import webview
+        if guest:
+            threading.Thread(target=follow, args=(url,), daemon=True).start()
+        webview.settings["ALLOW_DOWNLOADS"] = True   # export WAV et vidéo
+        webview.create_window("FDV Studio", url, width=1500, height=940, min_size=(1080, 700), background_color="#151517")
+        webview.start(private_mode=False, storage_path=str(config.HOME / "fenetre"))
+        return True
+    except Exception as e:   # WebView2 absent : le navigateur fait aussi bien
+        print("Fenêtre indisponible, ouverture du navigateur :", e)
+        return False
+
+
 def main():
     if sys.stdout is None or sys.stderr is None:   # lancé par pythonw : pas de console, tout va au journal
         config.LOGS.mkdir(parents=True, exist_ok=True)
@@ -98,6 +126,7 @@ def main():
     a = argparse.ArgumentParser(prog="fdv")
     a.add_argument("--port", type=int, default=7865)
     a.add_argument("--navigateur", action="store_true", help="ouvre l'interface dans le navigateur")
+    a.add_argument("--fond", action="store_true", help="démarre fenêtre fermée, avec Windows")
     a.add_argument("--serveur", action="store_true", help="n'ouvre aucune fenêtre")
     a.add_argument("--verifier", action="store_true", help="contrôle l'installation puis quitte")
     a.add_argument("--installer", default="", help="moteurs ou modèles à installer, séparés par des virgules")
@@ -112,8 +141,9 @@ def main():
     url = f"http://127.0.0.1:{o.port}"
     if not free(o.port):
         try:
-            if httpx.get(url + "/api/options", timeout=3).status_code == 200:   # déjà ouvert : on montre la fenêtre existante
-                webbrowser.open(url)
+            if httpx.get(url + "/api/options", timeout=3).status_code == 200:   # déjà ouvert, peut-être en arrière-plan : on montre sa fenêtre
+                if not o.fond and (o.navigateur or not window(url, guest=True)):
+                    webbrowser.open(url)
                 return
         except httpx.HTTPError:
             pass
@@ -121,8 +151,10 @@ def main():
             o.port += 1
         url = f"http://127.0.0.1:{o.port}"
     config.ensure_dirs()
+    from .autopilot import engine, notify, startup
     from .server import app
     jobs.start()
+    engine.begin()
     components.start_ollama()
     atexit.register(comfy.stop)
     atexit.register(components.stop_ollama)
@@ -135,19 +167,18 @@ def main():
     threading.Thread(target=srv.run, daemon=True).start()
     while not srv.started:
         time.sleep(.05)
-    if not o.navigateur:
-        try:
-            import webview
-            webview.settings["ALLOW_DOWNLOADS"] = True   # export WAV et vidéo
-            webview.create_window("FDV Studio", url, width=1500, height=940, min_size=(1080, 700), background_color="#151517")
-            webview.start(private_mode=False, storage_path=str(config.HOME / "fenetre"))
-            srv.should_exit = True
-            return
-        except Exception as e:   # WebView2 absent : le navigateur fait aussi bien
-            print("Fenêtre indisponible, ouverture du navigateur :", e)
+    if o.fond or not o.navigateur and window(url):
+        startup.touched = 0
+        time.sleep(3)
+        if not o.fond and startup.stay():
+            notify.send("info", "Le travail continue fenêtre fermée", "Rouvre FDV Studio depuis le bureau. Pour tout arrêter : page Réglages de l'Autopilot, « Quitter complètement ».")
+        while startup.stay() and not srv.should_exit:      # Autopilot en marche ou publication prévue
+            time.sleep(2)
+        srv.should_exit = True
+        return
     webbrowser.open(url)
     try:
-        while not srv.should_exit:
+        while not srv.should_exit and not startup.quitting:
             time.sleep(1)
     except KeyboardInterrupt:
         pass

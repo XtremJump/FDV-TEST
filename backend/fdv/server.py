@@ -12,6 +12,7 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFil
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .autopilot import api as pilot, startup
 from . import __version__, audio, components, config, db, downloads, hardware, jobs, library, pipeline, registry, remote, voicebench
 from .engines import comfy, controle, demande, llm, render, script, subtitles, synth, verite
 from .engines.voice import voices
@@ -32,6 +33,7 @@ async def guard(req: Request, call_next):
         return JSONResponse({"detail": "Accès refusé"}, 403)
     if req.method not in ("GET", "HEAD") and req.headers.get("x-fdv") != "1":
         return JSONResponse({"detail": "Accès refusé"}, 403)
+    startup.touched = time.time()
     return await call_next(req)
 
 
@@ -181,6 +183,7 @@ def run_update():
     tmp = Path(tempfile.gettempdir()) / "fdv-mise-a-jour.ps1"
     shutil.copyfile(s, tmp)   # le script remplace son propre dossier : il s'exécute depuis une copie
     subprocess.Popen(["powershell", "-ExecutionPolicy", "Bypass", "-File", str(tmp), "-Dossier", str(Path(__file__).resolve().parents[2]), "-Attendre", str(os.getpid())], creationflags=0x10)
+    startup.quitting = True      # sinon l'Autopilot garderait le logiciel ouvert en arrière-plan, et la mise à jour attendrait toujours
     return {"ok": True}
 
 
@@ -625,6 +628,9 @@ def last_sample():
 @app.get("/voix/{rel:path}")
 def voice_file(rel):
     return _file(config.VOICES, rel)
+
+
+app.include_router(pilot.router)
 
 
 @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])

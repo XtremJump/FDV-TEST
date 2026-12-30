@@ -1,4 +1,4 @@
-"""File de tâches. Deux voies : « gpu » (une génération à la fois) et « net » (téléchargements)."""
+"""File de tâches. Trois voies : « gpu » (une génération à la fois), « net » (téléchargements) et « pub » (publications et statistiques, jamais bloquées par un long téléchargement)."""
 import json
 import threading
 import time
@@ -16,7 +16,7 @@ class UserError(Exception):
 
 
 HANDLERS = {}
-_wake = {"gpu": threading.Event(), "net": threading.Event()}
+_wake = {"gpu": threading.Event(), "net": threading.Event(), "pub": threading.Event()}
 _cancel: set[str] = set()
 _started = False
 
@@ -135,7 +135,7 @@ def _loop(lane):
 
 
 def start():
-    """Démarre les deux voies. Une tâche coupée par un arrêt brutal est marquée interrompue : la relancer
+    """Démarre les voies. Une tâche coupée par un arrêt brutal est marquée interrompue : la relancer
     reprend où elle en était, car chaque résultat déjà produit est réutilisé."""
     global _started
     if _started:
