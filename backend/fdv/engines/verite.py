@@ -136,7 +136,7 @@ Source : {s['title']} ({', '.join(x for x in (s.get('site'), s.get('date')) if x
 {s['text']}
 
 Relève 6 à 14 faits utiles au récit : dates, lieux, chiffres, causes, gestes, matières, conditions, conséquences, détails concrets et étonnants. Un seul fait par ligne.
-« fait » : en français, avec tes mots, compréhensible seul. « citation » : le passage exact de la source qui l'établit, recopié mot pour mot, 5 à 40 mots.""",
+« fait » : en français, avec tes mots, compréhensible seul. Garde la prudence de la source : ce qui « pourrait », « serait » ou « est estimé » ne devient jamais une certitude. « citation » : le passage exact de la source qui l'établit, recopié mot pour mot, 5 à 40 mots.""",
                          _obj(faits=_arr(_obj(fait=S, citation=S), 1, 14)), temperature=.2, check=ctx.check)
         for f in r["faits"]:
             if quoted(f["citation"], s["text"]) and not any(_flat(f["citation"]) == _flat(o["quote"]) for o in out):
@@ -228,6 +228,21 @@ Pour chacune des {len(pairs)} phrases, dans l'ordre : « oui » si la citation �
     return r["avis"]
 
 
+# Conditionnel seulement : « stockerait » oui, « montrait », « tirait » ou « extrait » (imparfait, nom) non.
+_COND = re.compile(r"\b(?!(?:\w*(?:tir|admir|spir|désir|vir))ai)\w*(?:er|ir|[nu]dr|ttr|aîtr|aur|pourr|devr|courr|mourr|verr)(?:ait|aient)\b")
+_CAREFUL = re.compile(r"\b(?:peut-être|probable\w*|possible\w*|semble\w*|selon|d'après|estim\w+|supposé\w*|hypothèse\w*|peu(?:t|vent)|pens\w+|suggèr\w+|may|might|could|would|likely|possibly|perhaps|reportedly)\b", re.I)
+
+
+def conditional(text) -> bool:
+    """« stockerait », « pourrait » : la source ne l'affirme pas."""
+    return bool(_COND.search(text.lower())) or bool(re.search(r"\b(?:may|might|could|reportedly)\b", text, re.I))
+
+
+def overstated(sentence, proof) -> bool:
+    """Toutes les citations sont au conditionnel, et la phrase affirme."""
+    return bool(proof) and all(conditional(p["quote"]) for p in proof) and not conditional(sentence) and not _CAREFUL.search(sentence)
+
+
 def _ask(rows, src, ctx, story="", found=None):
     from .script import I, S, _arr, _enum, _obj
     return llm.ask_json("Tu es vérificateur de faits. Tu ne te sers que des sources fournies, jamais de tes connaissances.", f"""Sources :
@@ -239,8 +254,17 @@ def _ask(rows, src, ctx, story="", found=None):
 Pour chaque phrase :
 « statut » : « prouve » si les sources disent tout ce qu'elle affirme ; « sans_fait » si elle n'affirme rien de vérifiable (question, transition, pure image) ; « non_prouve » sinon.
 {"« preuves » : si « prouve », les numéros des un à trois faits (« F4 ») qui, ensemble, disent tout ce qu'elle affirme." if found else "« preuves » : si « prouve », une ou deux citations recopiées mot pour mot depuis la source, dans la langue d'origine, avec l'identifiant de la source."}
+Une phrase qui affirme ce que la source dit au conditionnel est « non_prouve ».
 « correction » : si « non_prouve », la phrase réécrite en français pour ne garder que ce que les sources disent, naturelle à l'oral, de longueur proche, sans répéter un fait déjà dit dans une autre phrase ; vide si rien n'est récupérable.""",
                         _obj(verdicts=_arr(_obj(index=I, statut=_enum(["prouve", "sans_fait", "non_prouve"]), preuves=_arr(S, hi=3) if found else _arr(_obj(source=S, quote=S), hi=2), correction=S), len(rows), len(rows))), temperature=.1, check=ctx.check)["verdicts"]
+
+
+def careful(sentence, proof, ctx) -> str:
+    """La même phrase, avec la prudence de la source."""
+    from .script import S, _obj
+    return llm.ask_json("Tu corriges une phrase de documentaire.", f"""Source : « {' / '.join(p['quote'] for p in proof)} »
+Phrase : « {sentence} »
+La source emploie le conditionnel, la phrase affirme. Redis la phrase avec la même prudence (« serait », « pourrait », « selon les chercheurs »), sans rien changer d'autre.""", _obj(phrase=S), temperature=0, check=ctx.check)["phrase"].strip()
 
 
 def verify(rows, sources, ctx, found=None, story="") -> list[dict]:
@@ -265,6 +289,8 @@ def verify(rows, sources, ctx, found=None, story="") -> list[dict]:
         proof = [p for p in proof if p["source"] in by and quoted(p["quote"], by[p["source"]]["text"])]
         if bad := period_errors(rows[k]):
             o["why"] = bad[0]
+        elif overstated(rows[k], proof):
+            o.update(why="La source reste prudente (conditionnel), la phrase affirme.", fix=o["fix"] if conditional(o["fix"]) or _CAREFUL.search(o["fix"]) else careful(rows[k], proof, ctx))
         elif v["statut"] == "prouve" and proof and not unsupported_numbers(rows[k], [by[p["source"]] for p in proof]):
             o["proofs"] = proof
     todo = [k for k, o in enumerate(out) if o["proofs"]]
@@ -423,11 +449,12 @@ def match_images(system, scenes, ctx):
     moved = [s for s in scenes if s.pop("moved", False)]
     for i in range(0, len(moved), 8):
         part = moved[i:i + 8]
-        r = llm.ask_json(system, "Plans dont la narration vient de changer :\n" + "\n".join(f"{k}. NARRATION : {s['narration']} | IMAGE ACTUELLE : {s['visual']}" for k, s in enumerate(part)) + f"""
+        r = llm.ask_json(system, "Plans dont la narration vient de changer :\n" + "\n".join(f"{k}. NARRATION : {s['narration']} | IMAGE ACTUELLE : {'aucune, à créer : un autre sujet, nettement différent de celui du plan précédent' if s.get('twin') else s['visual']}" for k, s in enumerate(part)) + f"""
 
 Pour chacun des {len(part)} plans, dans l'ordre : l'image en anglais qui montre exactement ce que dit la narration : le sujet dont elle parle, son action, son lieu et son moment. Si l'image actuelle convient déjà, recopie-la.""",
                          _obj(images=_arr(S, len(part), len(part))), temperature=.4, check=ctx.check)
         for s, v in zip(part, r["images"]):
+            s.pop("twin", None)
             if len(v.strip()) > 20 and v.strip() != s["visual"]:
                 s["visual"], s["sounds_old"] = v.strip(), True
 
@@ -441,8 +468,40 @@ def split(scenes):
         if before.get(s["id"]) != s["narration"]:
             mine = sentences(s["narration"])
             s["proofs"] = [p for p in s["proofs"] if p["text"] in mine]
+            s["twin"] = s["id"] not in before
             s["cleared"], s["sources"], s["moved"] = [t for t in s["cleared"] if t in mine], list(dict.fromkeys(p["source"] for p in s["proofs"])), True
     return out
+
+
+def trim(scenes, want, brief, ctx):
+    """Trop long pour la durée demandée : les plans les moins utiles au récit partent."""
+    from .script import I, _arr, _obj
+    size = lambda x: sum(len(s["narration"].split()) for s in x)
+    if len(scenes) < 3 or size(scenes) <= want * 1.2:
+        return scenes
+    r = llm.ask_json("Tu es monteur de documentaires. Tu raccourcis sans casser le récit.", f"""Sujet : « {brief['prompt']} »
+
+{chr(10).join(f"{k}. {s['narration']}" for k, s in enumerate(scenes))}
+
+Classe TOUS les numéros, du plan le moins utile au plus utile. D'abord ce qui sort du sujet ou répète, ensuite les détails. L'accroche, l'événement principal et la conclusion viennent en dernier.""",
+                     _obj(ordre=_arr(I, len(scenes), len(scenes))), temperature=0, check=ctx.check)
+    out = list(scenes)
+    for k in dict.fromkeys(r["ordre"]):
+        if size(out) <= want * 1.15:
+            break
+        if 0 <= k < len(scenes) and size([s for s in out if s is not scenes[k]]) >= want * .8 and len(out) > 2:
+            out = [s for s in out if s is not scenes[k]]
+    return out
+
+
+def lone(scenes) -> list[str]:
+    """Si presque tout vient d'une seule rédaction, un seul avertissement suffit, pas un par plan."""
+    said = [s for s in scenes if any(c.startswith("Rapporté par une seule") for c in s["checks"])]
+    if len(said) < 3 or len(said) < len(scenes) * .6:
+        return []
+    for s in said:
+        s["checks"] = [c for c in s["checks"] if not c.startswith("Rapporté par une seule")]
+    return ["Cette actualité vient surtout d'une seule rédaction : recoupe-la avec un autre article avant de publier."]
 
 
 def finish(system, script, scenes, sources, found, brief, ctx) -> tuple[list, list[str]]:
@@ -451,20 +510,29 @@ def finish(system, script, scenes, sources, found, brief, ctx) -> tuple[list, li
     want = int(brief["duration"]) * WORDS_PER_SECOND * .92
     scenes, notes = prove(scenes, sources, ctx, 3, found)
     scenes = extend(system, scenes, sources, found, want, ctx)
+    scenes = trim(scenes, want, brief, ctx)
     own_words(scenes, sources, found, ctx)
     scenes = split(scenes)
     match_images(system, scenes, ctx)
-    prove_title(script, sources, brief, ctx)
+    prove_title(script, found, brief, ctx)
+    notes += lone(scenes)
     if sum(len(s["narration"].split()) for s in scenes) < want * .7:
         notes.insert(0, "La vidéo est plus courte que demandé : les sources ne permettent pas d'en dire plus sans inventer. Ajoute des liens pour l'allonger.")
     return scenes, notes
 
 
-def prove_title(script, sources, brief, ctx):
-    """Le titre s'affiche à l'écran : il ne doit rien affirmer de faux."""
-    v = verify([script["title"]], sources, ctx)[0]
-    if not v["ok"] and (re.search(r"\d", script["title"]) or v["why"].startswith("Non établi")):
-        script["title"] = v["fix"].rstrip(".") if 0 < len(v["fix"].split()) <= 9 else sources[0]["title"]
+def prove_title(script, found, brief, ctx):
+    """Le titre s'affiche à l'écran : un mot faux (« abysses » pour un haut-fond) suffit à tromper."""
+    from .script import S, _enum, _obj
+    r = llm.ask_json("Tu es vérificateur de faits, strict et littéral. Tu ne te sers que des faits fournis.", f"""Faits prouvés :
+{numbered(found)}
+
+Titre de la vidéo : « {script['title']} »
+« avis » : « faux » si un mot du titre contredit ces faits, exagère, ou situe le sujet là où il n'est pas ; « juste » sinon. Une image poétique claire est permise.
+« titre » : le titre, ou s'il est faux un nouveau titre exact et accrocheur, 3 à 7 mots, sans point.""", _obj(avis=_enum(["juste", "faux"]), titre=S), temperature=.2, check=ctx.check)
+    new = r["titre"].strip(" «».\"")
+    if r["avis"] == "faux" and 0 < len(new.split()) <= 9:
+        script["title"] = new
 
 
 def recheck(doc, narration, ctx) -> dict:
