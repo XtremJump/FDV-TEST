@@ -201,6 +201,8 @@ def write(brief, sources, ctx) -> tuple[dict, list]:
     if acts:
         found = verite.reserve(found, acts)
         src = verite.sheet(found, sources)
+        if brief.get("_scene"):
+            sheet += "\n\n" + verite.SCENE
         sheet += "\n\nDéroulé du récit, à suivre :\n" + verite.beats(acts)
     ctx.progress(.12, "Construction du plan")
     n_ch = max(1, min(12, round(total / 45)))
@@ -327,7 +329,7 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
     if not true:
         _cover(system, intent, scenes, ctx)
         scenes = _short(scenes)
-    if story:
+    if story or true:
         for sc in scenes:
             sc["moved"] = True          # chaque image est relue avec SA phrase
     verite.match_images(system, scenes, ctx, src if true else "\n".join(story["regles"] + story["lieux"]) if story else "")
@@ -667,7 +669,7 @@ def _review_sets(system, brief, chars, places, src, ctx):
 Descriptions en anglais, recopiées dans chaque image de la vidéo :
 {chr(10).join(f"{k}. {x['name']} : {x['look']}" + (f" Lumière : {x['light']}" if x.get('light') else '') for k, x in enumerate(rows))}
 
-Cherche les vraies erreurs : mot français mal traduit (« cratère », le vase grec, n'est pas un trou), objet, vêtement, plante ou bâtiment d'une autre époque ou d'un autre lieu, chose impossible, météo, lune, lumière ou matière que les sources démentent.
+Cherche les vraies erreurs : mot français mal traduit (« cratère », le vase grec, n'est pas un trou), objet, vêtement, plante ou bâtiment d'une autre époque ou d'un autre lieu, chose impossible, météo, lune, lumière ou matière que les sources démentent. Si deux sources se contredisent, suis celle qui raconte l'événement lui-même, et ne mets ni brouillard ni lune en cas de doute.
 Pour chacune : le numéro et la description entière corrigée, en anglais, et « light », la lumière et la météo corrigées pour un décor (vide pour un personnage). Liste vide si tout est juste.""",
                      _obj(errors=_arr(_obj(index=I, look=S, light=S), hi=len(rows))), temperature=.2, check=ctx.check)
     for e in r["errors"]:

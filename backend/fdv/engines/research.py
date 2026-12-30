@@ -12,14 +12,35 @@ def _score(par, words):
     return sum(low.count(w) for w in words) / (1 + len(par) / 900)
 
 
-def _call(c, lang, **p):
-    for wait in (2, 5, 12, 0):
+_LAST, _PAGES = [0.0], {}          # heure de la dernière demande, pages déjà lues depuis le démarrage
+
+
+def _pause(seconds, check=None):
+    end = time.monotonic() + seconds
+    while (left := end - time.monotonic()) > 0:
+        if check:
+            check()          # une attente s'annule comme le reste
+        time.sleep(min(.5, left))
+
+
+def _call(c, lang, check=None, **p):
+    """Une demande par seconde au plus. Si Wikipédia demande d'attendre, on attend tout ce temps, deux fois au plus."""
+    key = (lang, tuple(sorted(p.items())))
+    if key in _PAGES:
+        return _PAGES[key]
+    for turn in range(3):
+        _pause(_LAST[0] + 1 - time.monotonic(), check)
         r = c.get(f"https://{lang}.wikipedia.org/w/api.php", params={"format": "json", "formatversion": 2, **p})
-        if r.status_code not in (429, 503) or not wait:
+        _LAST[0] = time.monotonic()
+        if r.status_code not in (429, 503) or turn == 2:
             break
-        time.sleep(min(20, float(r.headers["retry-after"]) if r.headers.get("retry-after", "").isdigit() else wait))   # Wikipédia demande de ralentir
+        asked = r.headers.get("retry-after", "")
+        _pause(min(90, int(asked) + 1 if asked.isdigit() else 5 * (turn + 1)), check)
     r.raise_for_status()
-    return r.json()
+    if len(_PAGES) > 60:
+        _PAGES.clear()
+    _PAGES[key] = r.json()
+    return _PAGES[key]
 
 
 _WORK = r"bande dessinee|bd |films?\b|romans? (?:de|d'|du|ecrit|publie|par|graphique|policier|historique|fantastique|epistolaire|autobiographique|feuilleton|francais|britannique|americain|anglais|allemand|russe)\b|jeu video|serie televisee|serie d'animation|dessin anime|album|manga|comics?|personnages? (?:de fiction|fictifs?|imaginaires?|principa)|novel|video game|television series|comic|fictional|fictif|fictive|imaginaires?\b|imaginary|parc (?:a theme|d'attractions)|theme park"
@@ -63,18 +84,25 @@ def search(queries, *, per_query=2, total=5, budget=1700, check=None, full=False
                     check()
                 if len(out) >= total:
                     return out
-                if out:
-                    time.sleep(.3)        # sans pause, Wikipédia ferme la porte pour une minute
-                hits = _call(c, lang, action="query", list="search", srsearch=q, srlimit=per_query)["query"]["search"]
+                page = {"prop": "extracts|info", "explaintext": 1, "inprop": "url", "redirects": 1}
+                try:
+                    if per_query == 1:           # recherche et page en une seule demande
+                        hits = _call(c, lang, check, action="query", generator="search", gsrsearch=q, gsrlimit=1, **page).get("query", {}).get("pages", [])
+                    else:
+                        hits = _call(c, lang, check, action="query", list="search", srsearch=q, srlimit=per_query)["query"]["search"]
+                except httpx.HTTPStatusError:
+                    if out:
+                        return out        # une page refusée ne fait pas perdre celles déjà lues
+                    raise
                 for h in hits:
                     if h["title"] in seen or len(out) >= total:
                         continue
                     seen.add(h["title"])
                     try:
-                        pg = _call(c, lang, action="query", prop="extracts|info", explaintext=1, inprop="url", redirects=1, titles=h["title"])["query"]["pages"][0]
+                        pg = h if per_query == 1 else _call(c, lang, check, action="query", titles=h["title"], **page)["query"]["pages"][0]
                     except httpx.HTTPStatusError:
                         if out:
-                            return out        # une page refusée ne fait pas perdre celles déjà lues
+                            return out
                         raise
                     pars = [p.strip() for p in pg.get("extract", "").split("\n") if len(p.strip()) > 80 and not p.startswith("=")]
                     if not pars or is_fiction(pars[0], " ".join(queries), h["title"]):
