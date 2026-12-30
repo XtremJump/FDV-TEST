@@ -67,7 +67,10 @@ def lamp_is_no_fire(scenes):
     """Une lampe à huile ne crépite pas comme un incendie. Si la tempête a été dite, c'est elle qu'on entend dans la même pièce."""
     storm = any(re.search(r"\btempête|\borage|\bpluie|\baverse", x.get("narration", ""), re.I) for x in scenes)
     for s in scenes:
-        if s.get("ambience") == "feu" and re.search(r"\b(lamp|lantern|candle|wick)s?\b", s.get("visual", ""), re.I) and not re.search(r"\b(fireplace|hearth|campfire|bonfire|blaze|burning (?!lamp|candle|lantern|wick)|stove|fire)\b", s["visual"], re.I):
+        if not re.search(r"\b(lamp|lantern|candle|wick)s?\b", s.get("visual", ""), re.I) or re.search(r"\b(fireplace|hearth|campfire|bonfire|blaze|burning (?!lamp|candle|lantern|wick)|stove|fire)\b", s["visual"], re.I):
+            continue
+        s["sounds"] = [x for x in s.get("sounds") or [] if not re.search(r"crackl|roaring (?:fire|flame)", x["what"], re.I)]
+        if s.get("ambience") == "feu":
             s["ambience"] = "pluie" if storm else "aucune"
 
 
