@@ -229,7 +229,8 @@ def render(doc, folder: Path, out: Path, ctx, *, size, codec="h264", subs=None, 
 
     lines = [(lay[i]["start"] + lay[i]["voice_at"], l) for i, s in enumerate(scenes) for l in (s["assets"].get("voice") or {}).get("lines", [])]
     subs = subs or b.get("subtitles", "classique")
-    title = (doc["script"]["title"], .3, min(total * .5, 3.6)) if b.get("title_card") else None
+    talk = next((lay[i]["start"] for i, s in enumerate(scenes) if s.get("dialogue")), total)
+    title = (doc["script"]["title"], .3, min(total * .5, 3.6, max(1.8, talk))) if b.get("title_card") else None
     outro = (b.get("outro", "").strip(), max(0, total - 3.2), total) if b.get("outro", "").strip() else None
     (work / "textes.ass").write_text(subtitles.ass(lines, subs, *size, title=title, outro=outro, total=total), "utf-8")
     shutil.copytree(config.ASSETS / "fonts", work / "polices")

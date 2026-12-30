@@ -210,7 +210,7 @@ Fiche de la demande, à respecter point par point :
 {sheet}
 {_given(brief)}
 Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière conclut. Les durées (seconds) font {total} au total.
-« title » : un vrai titre de film, 2 à 6 mots, évocateur, sans le type de vidéo (« documentaire », « immersif »…) et sans recopier la demande.
+« title » : un vrai titre de film, 2 à 6 mots, évocateur, sans le type de vidéo (« documentaire », « immersif »…) et sans recopier la demande. Jamais une formule qui rappelle un slogan politique ou une idéologie.
 « look » : identité visuelle commune en anglais (palette, lumière, texture), sans sujet précis ni matériel de tournage, 20 mots maximum.
 « music » : musique instrumentale en anglais, sous forme d'étiquettes (genre, instruments, ambiance, tempo).
 « characters » : seulement les personnages récurrents, avec une description physique précise et stable en anglais (âge, origine, teint, forme du visage, yeux, couleur et coupe des cheveux, barbe, carrure, tenue). Rien n'est laissé au hasard : le générateur choisirait autre chose à chaque plan. Les membres d'une même famille partagent l'origine, le teint, les yeux et la couleur des cheveux, et se distinguent par l'âge, la coupe, la barbe et la tenue. Liste vide sinon.
@@ -221,7 +221,8 @@ Prépare le plan en {n_ch} partie(s) : la première accroche, la dernière concl
                              chapters=_arr(_obj(title=S, summary=S, seconds=I), n_ch, n_ch), facts=_arr(_obj(text=S, source=S), hi=14)), check=ctx.check)
     ids = {s["id"] for s in sources}
     chars = [{"id": new_id(), "name": c["name"], "look": c["look"], "voice": v} for c, v in zip(plan["characters"], cast([c["voice"] for c in plan["characters"]], brief["voice"]))]
-    places = [{"id": new_id(), **p} for p in plan["places"]]
+    when = intent.get("epoque", "").strip()[:60]       # sans l'époque, une ferme de 1920 reçoit une baie vitrée et un robinet moderne
+    places = [{"id": new_id(), **p, "look": p["look"].strip().rstrip(".") + (f". Period: {when}, only objects, windows and fittings of that time" if when else "")} for p in plan["places"]]
     # Personnages et décors choisis d'avance dans la bibliothèque : ils gardent leur image et leur voix.
     chars, places = [_merge(kept, new) for kept, new in ((brief.get("_characters") or [], chars), (brief.get("_places") or [], places))]
     script = {"title": plan["title"].strip(), "synopsis": plan["synopsis"], "look": plan["look"], "music": plan["music"], "characters": chars, "places": places, "intent": intent,
@@ -315,6 +316,8 @@ Narration déjà écrite (ne la répète pas) : « {told[-900:] or 'rien, c’es
         _framing(sc)
     for sc in scenes:
         _still_empty(sc)
+    _seen(scenes, chars)
+    _same_hour(scenes)
     scenes = _short(_one_speaker(scenes, chars))
     cinema.direct(scenes, places)
     script["notes"] = notes
@@ -393,6 +396,30 @@ def _alone(visual, who, others) -> str:
     names = "|".join(re.escape(n) for n in others if n)
     keep = [t for t in re.split(r"(?<=[.!?])\s+", visual.strip()) if t and not re.search(group, t, re.I) and not (names and re.search(rf"\b(?:{names})\b", t))]
     return " ".join(keep) or f"{who} speaks, face clearly visible, looking at someone out of frame"
+
+
+FACES = {"chaleureux": "warm gentle smile", "enthousiaste": "lively, bright eyes", "grave": "serious, solemn face", "triste": "sad, eyes close to tears", "tendu": "tense jaw, worried eyes", "mysterieux": "intense, guarded look",
+         "emerveille": "amazed, wide eyes", "colere": "angry, clenched jaw, hard stare, no smile", "peur": "frightened, short breath", "ironique": "faint ironic smile", "chuchote": "leaning in, whispering"}
+
+
+def acting(s) -> str:
+    """Jeu de l'acteur : sans lui, le personnage finit une réplique dramatique avec un sourire."""
+    return next((FACES[l["emotion"]] for l in s.get("dialogue") or [] if l.get("emotion") in FACES), "")
+
+
+def _seen(scenes, chars):
+    """Un personnage nommé dans l'image y est visible : sans son portrait, le générateur dessine un inconnu à sa place."""
+    for s in scenes:
+        for c in chars:
+            if c["id"] not in s["characters"] and len(s["characters"]) < 3 and re.search(rf"\b{re.escape(c['name'])}\b", s["visual"]):
+                s["characters"] = s["characters"] + [c["id"]]
+
+
+def _same_hour(scenes):
+    """Une conversation au même endroit garde sa lumière : sinon il fait nuit sur l'un et plein jour sur l'autre."""
+    for a, b in zip(scenes, scenes[1:]):
+        if a.get("place") and a["place"] == b.get("place") and (a["dialogue"] or b["dialogue"]) and a["light"]:
+            b["light"] = a["light"]
 
 
 def _one_speaker(scenes, chars=()):

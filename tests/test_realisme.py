@@ -661,3 +661,25 @@ def test_personne_n_est_dessine_deux_fois():
     assert "Two brothers" not in r and r.count("Thomas") == 1 and "Exactly two people" in r and "oil lamp" in r
     r = script._one_speaker([script.new_scene(visual="Gabriel leans in, his face inches from Thomas's.", characters=["b"], dialogue=d)], chars)[0]["visual"]
     assert r.startswith("Gabriel speaks") and "Thomas" not in r
+
+
+def test_dialogue_personnages_lumiere_et_jeu():
+    """Défauts vus sur le premier dialogue : inconnu à la place d'un personnage nommé, nuit puis plein jour, sourire sur une phrase dure."""
+    chars = [{"id": "a", "name": "Thomas"}, {"id": "b", "name": "Gabriel"}]
+    d = [{"who": "a", "text": "Non.", "emotion": "colere"}]
+    sc = [script.new_scene(visual="Thomas clenches his teeth", characters=["a"], place="p", light="night, oil lamp"),
+          script.new_scene(visual="Thomas, his face inches from Gabriel's", characters=["a"], place="p", light="bright noon", dialogue=d),
+          script.new_scene(visual="A field", place="q", light="dawn")]
+    script._seen(sc, chars)
+    script._same_hour(sc)
+    assert sc[1]["characters"] == ["a", "b"] and [s["light"] for s in sc] == ["night, oil lamp", "night, oil lamp", "dawn"]
+    assert "no smile" in script.acting(sc[1]) and not script.acting(sc[0])
+
+
+def test_pas_de_morceau_parle_pour_un_silence():
+    assert [pipeline.talk_parts(x) for x in (2.64, 2.7, 5.52, 5.6, 8.4)] == [1, 2, 2, 3, 3]
+    r = [{"who": "a", "text": "Non.", "emotion": "colere"}]
+    d = {"brief": {**pipeline.BRIEF, "duration": 30, "format": "16:9"}, "scenes": [script.new_scene(dialogue=r, assets={"voice": {"seconds": 3.9, "lines": []}}) for _ in range(4)]}
+    pipeline.breathe(d)
+    for s, p in zip(d["scenes"][:-1], render.layout(d)):
+        assert s["tail"] > .5 and pipeline.talk_parts(p["duration"]) == 2, (s["tail"], p["duration"])

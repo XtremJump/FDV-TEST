@@ -141,6 +141,13 @@ def do_voices(ctx, pid, only=None):
     ctx.progress(1, "Voix terminées")
 
 
+TALK_PART, TALK_LOST = 72 / 25, 6 / 25       # InfiniteTalk : durée utile d'un morceau, et ce que le premier perd au raccord
+
+
+def talk_parts(seconds) -> int:
+    return max(1, -(-(round(seconds * 25) + 6) // 72))
+
+
 def breathe(doc):
     """Voix plus courtes que la durée demandée : le temps manquant devient des silences de jeu, un regard après une réplique, un souffle après une phrase. Jamais plus qu'un film n'en mettrait."""
     b, sc = doc["brief"], doc["scenes"]
@@ -153,6 +160,11 @@ def breathe(doc):
     k = min(1, miss / sum(room))
     for s, r in zip(sc, room):
         s["tail"] = round(r * k, 2)
+    for s, p in zip(sc, render.layout(doc)):
+        # Un morceau de plan parlé coûte 9 min sur une RTX 3060 : pas pour moins d'une seconde de silence.
+        over = p["duration"] - TALK_PART * (max(1, talk_parts(p["duration"])) - 1) + TALK_LOST
+        if s["dialogue"] and talk_parts(p["duration"]) > 1 and over < .9:
+            s["tail"] = round(s["tail"] - min(s["tail"], over + .02), 2)
 
 
 # --- images ---
@@ -224,6 +236,9 @@ def do_images(ctx, pid, sids, force=False, effort=None):
     see = can_see(pid)
     if not see:
         count, rounds = 1, 1
+    # Un visage parlant coûte ensuite 9 min de calcul par morceau : son image mérite des essais de plus.
+    more = 2 if see and rounds > 1 and any(db.scene_of(doc_of(pid), x).get("dialogue") for x in sids) else 0
+    base, rounds = rounds, rounds + more
     todo, lo, hi = [], ctx._lo, ctx._hi
     for sid in sids:
         d = doc_of(pid)
@@ -250,7 +265,7 @@ def do_images(ctx, pid, sids, force=False, effort=None):
             ctx.span(a + (b - a) * (.7 + .3 * j / len(todo)), a + (b - a) * (.7 + .3 * (j + 1) / len(todo)))
             ctx.progress(0, f"Contrôle de l'image {j + 1} sur {len(todo)}")
             best = _judge_images(ctx, pid, sid)
-            if best is not None and best < controle.PASS and turn + 1 < rounds:
+            if best is not None and best < controle.PASS and (turn + 1 < base or turn + 1 < rounds and db.scene_of(doc_of(pid), sid).get("dialogue")):
                 again.append(sid)
         todo = again
     ctx.span(lo, hi)
@@ -333,7 +348,8 @@ def clip_plan(doc, s) -> dict:
     talk = speaks(s) and comfy.ready("infinitetalk")[0]
     engine = "infinitetalk" if talk else config.load()["video_engine"]
     if talk:
-        parts = max(1, -(-(round(p["duration"] * 25) + 15 - 9) // 72))
+        parts, mood = talk_parts(p["duration"]), script.acting(s)
+        prompt += f". Expression: {mood}, held until the end" if mood else ""
         extra = [s["assets"]["voice"]["file"], round(p["voice_at"], 3), round(p["duration"], 2)]
     else:
         once = comfy.CLIP_SECONDS * render.stretch(32 if comfy.ready("rife")[0] else 16)       # ce qu'un seul morceau peut couvrir
